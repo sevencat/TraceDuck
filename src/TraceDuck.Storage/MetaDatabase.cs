@@ -206,6 +206,142 @@ public sealed class MetaDatabase : IDisposable
     public bool RemoveDayFile(DateOnly day) =>
         ExecuteNonQuery("DELETE FROM day_files WHERE day = ?", ToDate(day)) > 0;
 
+    // ---------------- API Key ----------------
+
+    /// <summary>新增或覆盖一个 API Key（明文不入库，只存哈希）。</summary>
+    public void UpsertApiKey(ApiKeyRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        Execute(
+            """
+            INSERT INTO api_keys (key_id, name, key_prefix, key_hash, scopes, created_at, last_used_at, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (key_id) DO UPDATE SET
+                name         = excluded.name,
+                key_prefix   = excluded.key_prefix,
+                key_hash     = excluded.key_hash,
+                scopes       = excluded.scopes,
+                last_used_at = excluded.last_used_at,
+                is_active    = excluded.is_active
+            """,
+            record.KeyId,
+            record.Name,
+            record.Prefix,
+            record.Hash,
+            Core.Security.ApiKeyScopes.ToStoreValue(record.Scopes),
+            ToTimestamp(record.CreatedAt) ?? ToTimestamp(DateTime.UtcNow),
+            ToTimestamp(record.LastUsedAt),
+            record.IsActive);
+    }
+
+    /// <summary>按前缀查找 Key（前缀不唯一时会返回多条，由调用方逐个比对哈希）。</summary>
+    public IReadOnlyList<ApiKeyRecord> FindApiKeysByPrefix(string prefix)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+
+        return QueryApiKeys("WHERE key_prefix = ?", [prefix]);
+    }
+
+    /// <summary>列出全部 Key，按创建时间升序。</summary>
+    public IReadOnlyList<ApiKeyRecord> ListApiKeys() => QueryApiKeys(null, null);
+
+    /// <summary>读取单个 Key。</summary>
+    public ApiKeyRecord? GetApiKey(string keyId)
+    {
+        var records = QueryApiKeys("WHERE key_id = ?", [keyId]);
+        return records.Count == 0 ? null : records[0];
+    }
+
+    /// <summary>启用/禁用。</summary>
+    public bool SetApiKeyActive(string keyId, bool isActive) =>
+        ExecuteNonQuery("UPDATE api_keys SET is_active = ? WHERE key_id = ?", isActive, keyId) > 0;
+
+    /// <summary>改名。</summary>
+    public bool RenameApiKey(string keyId, string name) =>
+        ExecuteNonQuery("UPDATE api_keys SET name = ? WHERE key_id = ?", name, keyId) > 0;
+
+    /// <summary>删除。</summary>
+    public bool DeleteApiKey(string keyId) =>
+        ExecuteNonQuery("DELETE FROM api_keys WHERE key_id = ?", keyId) > 0;
+
+    /// <summary>更新最近使用时间（调用方负责限频，避免每次请求写库）。</summary>
+    public void TouchApiKey(string keyId, DateTime usedAt) =>
+        ExecuteNonQuery("UPDATE api_keys SET last_used_at = ? WHERE key_id = ?", ToTimestamp(usedAt), keyId);
+
+    private IReadOnlyList<ApiKeyRecord> QueryApiKeys(string? where, object[]? args)
+    {
+        var sql = """
+            SELECT key_id, name, key_prefix, key_hash, scopes, created_at, last_used_at, is_active
+            FROM api_keys
+            """;
+
+        if (!string.IsNullOrEmpty(where))
+        {
+            sql += " " + where;
+        }
+
+        sql += " ORDER BY created_at ASC";
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            using var command = CreateCommand(sql, args);
+            using var reader = command.ExecuteReader();
+
+            var records = new List<ApiKeyRecord>();
+
+            while (reader.Read())
+            {
+                records.Add(new ApiKeyRecord
+                {
+                    KeyId = reader.GetString(reader.GetOrdinal("key_id")),
+                    Name = reader.GetString(reader.GetOrdinal("name")),
+                    Prefix = reader.GetString(reader.GetOrdinal("key_prefix")),
+                    Hash = reader.GetString(reader.GetOrdinal("key_hash")),
+                    Scopes = Core.Security.ApiKeyScopes.FromStoreValue(GetNullableString(reader, "scopes")),
+                    CreatedAt = GetNullableTimestamp(reader, "created_at") ?? DateTime.UnixEpoch,
+                    LastUsedAt = GetNullableTimestamp(reader, "last_used_at"),
+                    IsActive = reader.GetBoolean(reader.GetOrdinal("is_active")),
+                });
+            }
+
+            return records;
+        }
+    }
+
+    /// <summary>
+    /// 增量累加某天的日志/Span/Trace 计数。设计文档 §5.2（计数允许小幅偏差）。
+    /// </summary>
+    /// <param name="day">UTC 日期。</param>
+    /// <param name="logs">本次新增日志条数。</param>
+    /// <param name="spans">本次新增 Span 条数。</param>
+    /// <param name="traces">本次涉及的 trace 数。</param>
+    /// <returns>是否有对应记录被更新。</returns>
+    public bool AddCounts(DateOnly day, long logs, long spans, long traces)
+    {
+        if (logs == 0 && spans == 0 && traces == 0)
+        {
+            return false;
+        }
+
+        var affected = ExecuteNonQuery(
+            """
+            UPDATE day_files SET
+                log_count   = log_count + ?,
+                span_count  = span_count + ?,
+                trace_count = trace_count + ?
+            WHERE day = ?
+            """,
+            logs,
+            spans,
+            traces,
+            ToDate(day));
+
+        return affected > 0;
+    }
+
     /// <summary>读取单条记录；不存在返回 <c>null</c>。</summary>
     public DayFileRecord? GetDayFile(DateOnly day)
     {

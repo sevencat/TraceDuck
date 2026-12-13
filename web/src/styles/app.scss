@@ -1,0 +1,156 @@
+:root {
+  --td-nav-width: 64px;
+  --td-topbar-height: 52px;
+  --td-font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC',
+    'Hiragino Sans GB', sans-serif;
+}
+
+/* 日志正文、异常堆栈等用等宽字体 */
+.td-mono {
+  font-family: var(--td-font-mono);
+  font-size: 12.5px;
+}
+
+/* 列表里的单行摘要 */
+.td-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 紧凑表格：TraceDuck 面向排障，信息密度比留白重要 */
+.td-dense-table table {
+  font-size: 12.5px;
+}
+
+.td-dense-table thead th {
+  font-weight: 600;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+/* 可点击行 */
+.td-row-clickable {
+  cursor: pointer;
+}
+
+.td-row-clickable:hover {
+  background: rgba(25, 118, 210, 0.06);
+}
+
+/* 错误行左侧红条 */
+.td-row-error {
+  box-shadow: inset 3px 0 0 var(--q-negative);
+}
+
+.td-row-warn {
+  box-shadow: inset 3px 0 0 var(--q-warning);
+}
+
+/* 侧边导航的选中态 */
+.td-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 62px;
+  color: inherit;
+  text-decoration: none;
+  opacity: 0.62;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.td-nav-item:hover {
+  opacity: 0.9;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.td-nav-item--active {
+  opacity: 1;
+  box-shadow: inset 3px 0 0 var(--q-primary);
+  background: rgba(25, 118, 210, 0.12);
+}
+
+.td-nav-label {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+/* 滚动条（Webkit），跟主题走 */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 5px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 面板通用结构（设置页各 tab 共用） ---------- */
+
+.td-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.td-panel-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+/* Quasar 按钮内容默认允许换行，标题行里的按钮会被挤成两行 */
+.td-nowrap-btn .q-btn__content {
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+
+.td-panel-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.68;
+  max-width: 720px;
+}
+
+.td-panel-subtitle {
+  margin: 18px 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.td-panel-foot {
+  margin-top: 10px;
+  font-size: 11.5px;
+  opacity: 0.55;
+  word-break: break-all;
+}
+

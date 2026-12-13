@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TraceDuck.Core\TraceDuck.Core.csproj" />
+    <ProjectReference Include="..\TraceDuck.Storage\TraceDuck.Storage.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -1,14 +1,40 @@
 using System.Diagnostics;
+using System.Reflection;
+using TraceDuck.Ingest.Otlp;
+using TraceDuck.Ingest.Pipeline;
+using TraceDuck.Core.Query;
+using TraceDuck.Core.Telemetry;
+using TraceDuck.Query;
+using TraceDuck.Server.Admin;
+using TraceDuck.Server.Auth;
+using TraceDuck.Server.Ingest;
+using TraceDuck.Server.Query;
+using TraceDuck.Server.WebUi;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Logging;
+using TraceDuck.Storage.Writers;
 
 var builder = WebApplication.CreateBuilder(args);
 var uptime = Stopwatch.StartNew();
 
-// 存储配置：TraceDuck 节点，缺失时用默认值（data/ 位于 exe 同级）
-var storageOptions = builder.Configuration.GetSection("TraceDuck").Get<StorageOptions>() ?? new StorageOptions();
+// ---------- 配置 ----------
 
-// 启动即初始化存储；失败直接退出并打印原因（不带着半可用状态启动）
+var storageOptions = builder.Configuration.GetSection("TraceDuck").Get<StorageOptions>() ?? new StorageOptions();
+var ingestOptions = builder.Configuration.GetSection("Ingest").Get<IngestOptions>() ?? new IngestOptions();
+var httpOptions = builder.Configuration.GetSection("Ingest:Http").Get<IngestHttpOptions>() ?? new IngestHttpOptions();
+var telemetryLimits = builder.Configuration.GetSection("Ingest:Limits").Get<TelemetryLimits>() ?? TelemetryLimits.Default;
+var queryLimits = builder.Configuration.GetSection("Query").Get<QueryLimits>() ?? new QueryLimits();
+var adminToken = builder.Configuration.GetValue<string>("Auth:AdminToken");
+
+// 查询限制先校验再启动：非法值不能带病运行
+if (queryLimits.Validate() is { } queryLimitError)
+{
+    Console.Error.WriteLine($"TraceDuck 启动失败：{queryLimitError}");
+    return 1;
+}
+
+// ---------- 存储 ----------
+
 StorageEnvironment environment;
 
 try
@@ -21,7 +47,13 @@ catch (Exception ex)
     return 1;
 }
 
-// 内部日志：控制台 + <DataDir>/logs/traceduck-yyyyMMdd.log（UTC 按天滚动，默认保留 7 天）
+// spool 固定落在数据目录下，避免与实例锁/日文件分处不同磁盘
+ingestOptions.SpoolDirectory = environment.Paths.SpoolDirectory;
+httpOptions.Validate();
+ingestOptions.Validate();
+
+// ---------- 内部日志 ----------
+
 var fileLoggingEnabled = builder.Configuration.GetValue("Logging:File:Enabled", true);
 var fileLoggerOptions = new FileLoggerOptions
 {
@@ -32,6 +64,7 @@ var fileLoggerOptions = new FileLoggerOptions
 };
 
 FileLoggerProvider? fileLogger = null;
+
 if (fileLoggingEnabled)
 {
     fileLogger = new FileLoggerProvider(fileLoggerOptions);
@@ -43,8 +76,53 @@ builder.Services.AddSingleton(environment);
 builder.Services.AddSingleton(environment.Paths);
 builder.Services.AddSingleton(environment.Meta);
 builder.Services.AddSingleton(environment.DayFiles);
+builder.Services.AddSingleton(environment.Options);
+builder.Services.AddSingleton(GetVersion());
+
+builder.Services.AddSingleton(ingestOptions);
+builder.Services.AddSingleton(httpOptions);
+builder.Services.AddSingleton(telemetryLimits);
+builder.Services.AddSingleton(queryLimits);
+builder.Services.AddSingleton<QueryRouter>();
+builder.Services.AddSingleton<LogQueryService>();
+builder.Services.AddSingleton<TelemetryWriter>();
+builder.Services.AddSingleton<TraceDuck.Core.Ingest.ITelemetrySink>(
+    sp => sp.GetRequiredService<TelemetryWriter>());
+builder.Services.AddSingleton<IngestionPipeline>();
+builder.Services.AddSingleton<ApiKeyAuthenticator>();
+builder.Services.AddSingleton(sp => new KeyRateLimiter(httpOptions.RequestsPerMinute));
+builder.Services.AddSingleton(sp => new AdminAuthorizer(
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    adminToken));
+builder.Services.AddSingleton(sp => new IngestDependencies(
+    sp.GetRequiredService<IngestionPipeline>(),
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    sp.GetRequiredService<KeyRateLimiter>(),
+    httpOptions,
+    telemetryLimits,
+    sp.GetRequiredService<ILogger<IngestDependencies>>()));
+builder.Services.AddSingleton(sp => new AdminDependencies(
+    environment.Meta,
+    sp.GetRequiredService<AdminAuthorizer>(),
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    environment.DayFiles,
+    environment.Options,
+    environment.Paths.Root,
+    environment.GetFreeDiskBytes,
+    GetVersion(),
+    sp.GetRequiredService<ILogger<AdminDependencies>>()));
+builder.Services.AddSingleton(sp => new QueryDependencies(
+    sp.GetRequiredService<LogQueryService>(),
+    queryLimits,
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    sp.GetRequiredService<AdminAuthorizer>()));
 
 var app = builder.Build();
+
+// ---------- 启动顺序：管线 → spool 重放 ----------
+
+var pipeline = app.Services.GetRequiredService<IngestionPipeline>();
+pipeline.Start();
 
 app.Logger.LogInformation(
     "TraceDuck 启动：DataDir={DataDir} 保留 {RetentionDays} 天 磁盘上限 {MaxDiskBytes} 字节（0 表示不限）",
@@ -53,19 +131,70 @@ app.Logger.LogInformation(
     environment.Options.MaxDiskBytes);
 
 app.Logger.LogInformation(
+    "接入管线：队列容量 {Capacity}，批大小 {BatchSize}，刷盘间隔 {FlushIntervalMs} ms，限流 {RateLimit}",
+    ingestOptions.ChannelCapacity,
+    ingestOptions.BatchSize,
+    ingestOptions.FlushIntervalMs,
+    httpOptions.RateLimitEnabled ? $"{httpOptions.RequestsPerMinute} 请求/分钟/Key" : "已关闭");
+
+app.Logger.LogInformation(
     "内部日志：{LogDirectory}（保留 {RetainDays} 天，按 UTC 天滚动）",
     environment.Paths.LogsDirectory,
     fileLoggerOptions.RetainDays);
 
-// 存活探针：进程活着即 200
-app.MapGet("/healthz", (StorageEnvironment env) => Results.Ok(new
+if (!app.Services.GetRequiredService<AdminAuthorizer>().HasAdminToken)
+{
+    app.Logger.LogWarning(
+        "未配置 Auth:AdminToken：管理接口（/api/settings、/api/stats）仅允许本机访问。远程访问请在 appsettings.json 中配置。");
+}
+
+// 启动时重放上次遗留的 spool 批次
+var replay = await pipeline.ReplaySpoolAsync();
+if (replay.Replayed > 0 || replay.Failed > 0)
+{
+    app.Logger.LogInformation(
+        "spool 重放：成功 {Replayed} 个，失败 {Failed} 个",
+        replay.Replayed,
+        replay.Failed);
+
+    foreach (var error in replay.Errors)
+    {
+        app.Logger.LogWarning("spool 重放失败：{Error}", error);
+    }
+}
+
+// 后台每 30 秒重放一次 spool（设计文档 §7.5）
+var spoolReplayTask = Task.Run(async () =>
+{
+    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+
+    try
+    {
+        while (await timer.WaitForNextTickAsync(app.Lifetime.ApplicationStopping))
+        {
+            var result = await pipeline.ReplaySpoolAsync(app.Lifetime.ApplicationStopping);
+
+            if (result.Replayed > 0)
+            {
+                app.Logger.LogInformation("spool 后台重放：成功 {Replayed} 个", result.Replayed);
+            }
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        // 正常退出
+    }
+});
+
+// ---------- 基础探针 ----------
+
+app.MapGet("/healthz", () => Results.Ok(new
 {
     status = "ok",
     uptimeSeconds = (long)uptime.Elapsed.TotalSeconds,
     logFile = fileLogger?.CurrentFilePath,
 }));
 
-// 就绪探针：元数据库可读、数据目录可写才 200
 app.MapGet("/readyz", (StorageEnvironment env) =>
 {
     var (ready, reason) = env.CheckReadiness();
@@ -75,12 +204,60 @@ app.MapGet("/readyz", (StorageEnvironment env) =>
         : Results.Json(new { status = "not-ready", reason }, statusCode: StatusCodes.Status503ServiceUnavailable);
 });
 
-// 临时根路由：前端尚未构建时给出明确提示，而不是空白页
-app.MapGet("/", () => Results.Text(
-    "TraceDuck 服务已启动。Web UI 尚未构建（web/ → src/TraceDuck.Server/WebUI/index.html.gz）。",
-    "text/plain; charset=utf-8"));
+// ---------- 接入 / 管理路由 ----------
 
-app.Lifetime.ApplicationStopping.Register(environment.Dispose);
+IngestEndpoints.Map(app);
+AuthEndpoints.Map(app);
+ApiKeyEndpoints.Map(app);
+SettingsEndpoints.Map(app);
+LogEndpoints.Map(app);
+
+app.MapGet("/api/stats", (HttpContext context, AdminDependencies deps) =>
+{
+    var failure = deps.Authorizer.Authorize(context, out _);
+    if (failure is not null)
+    {
+        return failure;
+    }
+
+    var snapshot = StatsEndpoints.BuildSnapshot(new StatsContext(
+        pipeline,
+        environment.Meta,
+        uptime,
+        GetVersion(),
+        environment.Paths.Root,
+        environment.GetFreeDiskBytes(),
+        GetDirectoryBytes(environment.Paths.TrashDirectory)));
+
+    return Results.Ok(snapshot);
+});
+
+// 内嵌 Web UI：SPA 回退到单文件 index.html（/api、/v1 等前缀不会被吞掉）
+var requireFrontendBuild = builder.Configuration.GetValue("Frontend:RequireBuild", true);
+
+try
+{
+    WebUiEndpoints.Map(app, requireFrontendBuild);
+}
+catch (InvalidOperationException ex)
+{
+    // 开发期常先起后端再构前端：这里只告警，仍然提供 API
+    app.Logger.LogWarning("{Message}", ex.Message);
+}
+
+// ---------- 关闭：先排空管线，再释放存储 ----------
+
+app.Lifetime.ApplicationStopping.Register(() =>
+{
+    try
+    {
+        pipeline.StopAsync().GetAwaiter().GetResult();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "关闭时排空接入管线失败。");
+    }
+});
 
 try
 {
@@ -88,7 +265,51 @@ try
 }
 finally
 {
+    try
+    {
+        await spoolReplayTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    catch (Exception)
+    {
+        // 后台重放任务的退出不影响关闭
+    }
+
+    await pipeline.DisposeAsync();
     environment.Dispose();
 }
 
 return 0;
+
+static string GetVersion() =>
+    Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "0.0.0";
+
+static long GetDirectoryBytes(string directory)
+{
+    if (!Directory.Exists(directory))
+    {
+        return 0;
+    }
+
+    long total = 0;
+
+    foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+    {
+        try
+        {
+            total += new FileInfo(file).Length;
+        }
+        catch (IOException)
+        {
+            // 文件刚被删除
+        }
+    }
+
+    return total;
+}
+
+/// <summary>
+/// 供集成测试（<c>WebApplicationFactory&lt;Program&gt;</c>）引用入口程序集。
+/// </summary>
+public partial class Program
+{
+}

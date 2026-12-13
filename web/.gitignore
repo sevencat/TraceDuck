@@ -1,0 +1,6 @@
+# 依赖与构建产物不进仓库；前端源码与锁文件保留。
+node_modules/
+dist/
+
+# 构建时生成的 TS 增量产物
+*.tsbuildinfo

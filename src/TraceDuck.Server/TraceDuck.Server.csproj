@@ -1,5 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TraceDuck.Server</AssemblyName>
+    <RootNamespace>TraceDuck.Server</RootNamespace>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\TraceDuck.Core\TraceDuck.Core.csproj" />
     <ProjectReference Include="..\TraceDuck.Storage\TraceDuck.Storage.csproj" />
@@ -7,10 +15,16 @@
     <ProjectReference Include="..\TraceDuck.Query\TraceDuck.Query.csproj" />
   </ItemGroup>
 
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
+  <!--
+    内嵌 Web UI（设计文档 §13.2）。
+    产物由 web/ 生成：`npm run build` 会把 index.html.gz 写回 WebUI/。
+    发布目录里不需要再带静态文件，exe 自带界面。
+  -->
+  <ItemGroup>
+    <None Remove="WebUI\index.html.gz" Condition="Exists('WebUI\index.html.gz')" />
+    <EmbeddedResource Include="WebUI\index.html.gz"
+                      Condition="Exists('WebUI\index.html.gz')"
+                      LogicalName="TraceDuck.Server.WebUI.index.html.gz" />
+  </ItemGroup>
 
 </Project>
