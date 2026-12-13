@@ -65,7 +65,7 @@ function cycleTheme(): void {
         </q-toolbar>
       </q-header>
 
-      <q-drawer show-if-above :width="64" :breakpoint="600" bordered class="td-drawer">
+      <q-drawer show-if-above :width="64" :breakpoint="600" bordered class="td-navrail">
         <nav class="td-nav">
           <router-link to="/logs" class="td-nav-item" active-class="td-nav-item--active">
             <q-icon name="article" size="20px" />
@@ -115,7 +115,8 @@ function cycleTheme(): void {
   font-size: 15px;
 }
 
-.td-drawer {
+/* 左侧窄导航栏；不要与日志详情抽屉的 .td-drawer 重名 */
+.td-navrail {
   background: color-mix(in srgb, var(--q-primary) 6%, transparent);
 }
 

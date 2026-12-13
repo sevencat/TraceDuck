@@ -89,6 +89,17 @@ public static class LogEndpoints
 
             var descending = !string.Equals(request.Sort, "asc", StringComparison.OrdinalIgnoreCase);
 
+            // 并发闸门：超过上限时排队，排队也满则 503（设计文档 §8.8）
+            // `using var` 对 null 安全：未拿到槽位时不会误归还
+            using var lease = await deps.Gate.TryEnterAsync(context.RequestAborted).ConfigureAwait(false);
+
+            if (lease is null)
+            {
+                return Results.Json(
+                    new { error = "query-busy", detail = "查询并发已满，请稍后重试。" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             timeout.CancelAfter(TimeSpan.FromSeconds(deps.Limits.TimeoutSeconds));
 
@@ -109,6 +120,8 @@ public static class LogEndpoints
             }
             catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
             {
+                lease.MarkTimeout();
+
                 return Results.Json(
                     new
                     {
@@ -116,6 +129,11 @@ public static class LogEndpoints
                         detail = $"查询超过 {deps.Limits.TimeoutSeconds} 秒未完成，请缩小时间范围或增加过滤条件。",
                     },
                     statusCode: StatusCodes.Status504GatewayTimeout);
+            }
+            catch (Exception)
+            {
+                lease.MarkFailed();
+                throw;
             }
         });
 
@@ -369,10 +387,12 @@ public static class LogEndpoints
 /// </summary>
 /// <param name="Logs">日志查询服务。</param>
 /// <param name="Limits">限制。</param>
+/// <param name="Gate">并发闸门与指标（与链路查询共用）。</param>
 /// <param name="Authenticator">API Key 校验。</param>
 /// <param name="Authorizer">管理员鉴权（浏览器令牌与 loopback）。</param>
 public sealed record QueryDependencies(
     LogQueryService Logs,
     QueryLimits Limits,
+    QueryGate Gate,
     ApiKeyAuthenticator Authenticator,
     AdminAuthorizer Authorizer);

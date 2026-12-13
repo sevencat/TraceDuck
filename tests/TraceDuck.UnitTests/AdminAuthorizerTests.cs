@@ -195,8 +195,15 @@ public sealed class AdminAuthorizerTests : IDisposable
         }
     }
 
-    private AdminAuthorizer CreateAuthorizer(string? token) =>
-        new(new ApiKeyAuthenticator(_environment.Meta), token);
+    private AdminAuthorizer CreateAuthorizer(string? token)
+    {
+        var options = new AuthOptions { AdminToken = token };
+
+        return new AdminAuthorizer(
+            new ApiKeyAuthenticator(_environment.Meta),
+            options,
+            new AuthAttemptLimiter(options, TimeProvider.System));
+    }
 
     private static HttpContext Context(IPAddress remote, params (string Name, string Value)[] headers)
     {

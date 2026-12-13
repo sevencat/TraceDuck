@@ -65,8 +65,17 @@ public sealed class ApiKeyAuthenticator
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var presented = ExtractKey(request);
+        return Authenticate(ExtractKey(request));
+    }
 
+    /// <summary>
+    /// 直接校验一个令牌字符串（不经过请求头）。
+    /// <para>
+    /// 用于令牌在请求体里的场景（<c>/api/auth/verify</c>），复用同一套前缀缓存与哈希比较。
+    /// </para>
+    /// </summary>
+    public ApiKeyAuthResult Authenticate(string? presented)
+    {
         if (string.IsNullOrWhiteSpace(presented))
         {
             return ApiKeyAuthResult.Fail("missing API key");

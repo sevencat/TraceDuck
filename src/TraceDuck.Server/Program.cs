@@ -26,6 +26,16 @@ var telemetryLimits = builder.Configuration.GetSection("Ingest:Limits").Get<Tele
 var queryLimits = builder.Configuration.GetSection("Query").Get<QueryLimits>() ?? new QueryLimits();
 var adminToken = builder.Configuration.GetValue<string>("Auth:AdminToken");
 
+// 鉴权配置：管理员令牌 + 按 IP 的失败限流
+var authOptions = builder.Configuration.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
+authOptions.AdminToken = adminToken;
+
+if (authOptions.Validate() is { } authError)
+{
+    Console.Error.WriteLine($"TraceDuck 启动失败：{authError}");
+    return 1;
+}
+
 // 查询限制先校验再启动：非法值不能带病运行
 if (queryLimits.Validate() is { } queryLimitError)
 {
@@ -83,17 +93,24 @@ builder.Services.AddSingleton(ingestOptions);
 builder.Services.AddSingleton(httpOptions);
 builder.Services.AddSingleton(telemetryLimits);
 builder.Services.AddSingleton(queryLimits);
+builder.Services.AddSingleton<QueryMetrics>();
+builder.Services.AddSingleton(sp => new QueryGate(20, sp.GetRequiredService<QueryMetrics>()));
 builder.Services.AddSingleton<QueryRouter>();
 builder.Services.AddSingleton<LogQueryService>();
+builder.Services.AddSingleton<TraceQueryService>();
+builder.Services.AddSingleton<MetadataQueryService>();
 builder.Services.AddSingleton<TelemetryWriter>();
 builder.Services.AddSingleton<TraceDuck.Core.Ingest.ITelemetrySink>(
     sp => sp.GetRequiredService<TelemetryWriter>());
 builder.Services.AddSingleton<IngestionPipeline>();
 builder.Services.AddSingleton<ApiKeyAuthenticator>();
+builder.Services.AddSingleton(authOptions);
+builder.Services.AddSingleton(sp => new AuthAttemptLimiter(authOptions, sp.GetService<TimeProvider>()));
 builder.Services.AddSingleton(sp => new KeyRateLimiter(httpOptions.RequestsPerMinute));
 builder.Services.AddSingleton(sp => new AdminAuthorizer(
     sp.GetRequiredService<ApiKeyAuthenticator>(),
-    adminToken));
+    authOptions,
+    sp.GetRequiredService<AuthAttemptLimiter>()));
 builder.Services.AddSingleton(sp => new IngestDependencies(
     sp.GetRequiredService<IngestionPipeline>(),
     sp.GetRequiredService<ApiKeyAuthenticator>(),
@@ -105,6 +122,7 @@ builder.Services.AddSingleton(sp => new AdminDependencies(
     environment.Meta,
     sp.GetRequiredService<AdminAuthorizer>(),
     sp.GetRequiredService<ApiKeyAuthenticator>(),
+    sp.GetRequiredService<AuthAttemptLimiter>(),
     environment.DayFiles,
     environment.Options,
     environment.Paths.Root,
@@ -113,6 +131,19 @@ builder.Services.AddSingleton(sp => new AdminDependencies(
     sp.GetRequiredService<ILogger<AdminDependencies>>()));
 builder.Services.AddSingleton(sp => new QueryDependencies(
     sp.GetRequiredService<LogQueryService>(),
+    queryLimits,
+    sp.GetRequiredService<QueryGate>(),
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    sp.GetRequiredService<AdminAuthorizer>()));
+builder.Services.AddSingleton(sp => new TraceQueryDependencies(
+    sp.GetRequiredService<TraceQueryService>(),
+    queryLimits,
+    sp.GetRequiredService<QueryGate>(),
+    () => environment.Meta.GetSettingInt("retention_days", environment.Options.RetentionDays),
+    sp.GetRequiredService<ApiKeyAuthenticator>(),
+    sp.GetRequiredService<AdminAuthorizer>()));
+builder.Services.AddSingleton(sp => new MetadataDependencies(
+    sp.GetRequiredService<MetadataQueryService>(),
     queryLimits,
     sp.GetRequiredService<ApiKeyAuthenticator>(),
     sp.GetRequiredService<AdminAuthorizer>()));
@@ -211,6 +242,8 @@ AuthEndpoints.Map(app);
 ApiKeyEndpoints.Map(app);
 SettingsEndpoints.Map(app);
 LogEndpoints.Map(app);
+TraceEndpoints.Map(app);
+MetadataEndpoints.Map(app);
 
 app.MapGet("/api/stats", (HttpContext context, AdminDependencies deps) =>
 {
@@ -227,7 +260,9 @@ app.MapGet("/api/stats", (HttpContext context, AdminDependencies deps) =>
         GetVersion(),
         environment.Paths.Root,
         environment.GetFreeDiskBytes(),
-        GetDirectoryBytes(environment.Paths.TrashDirectory)));
+        GetDirectoryBytes(environment.Paths.TrashDirectory),
+        app.Services.GetRequiredService<QueryMetrics>(),
+        app.Services.GetRequiredService<QueryGate>().MaxConcurrency));
 
     return Results.Ok(snapshot);
 });

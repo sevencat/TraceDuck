@@ -11,6 +11,7 @@ namespace TraceDuck.Server.Admin;
 /// <param name="Meta">元数据库（Key 列表、日文件注册表、设置）。</param>
 /// <param name="Authorizer">管理员鉴权。</param>
 /// <param name="Authenticator">API Key 校验（用于让缓存失效）。</param>
+/// <param name="Limiter">按 IP 的鉴权失败限流。</param>
 /// <param name="DayFiles">日文件管理（手动删除某天时使用）。</param>
 /// <param name="StorageOptions">存储配置（设置项的回落值）。</param>
 /// <param name="DataDirectory">数据根目录。</param>
@@ -21,6 +22,7 @@ public sealed record AdminDependencies(
     MetaDatabase Meta,
     AdminAuthorizer Authorizer,
     ApiKeyAuthenticator Authenticator,
+    AuthAttemptLimiter Limiter,
     DayFileManager DayFiles,
     StorageOptions StorageOptions,
     string DataDirectory,
@@ -77,6 +79,18 @@ public static class StatsEndpoints
                 dataDir = context.DataDirectory,
                 freeBytes = context.FreeBytes,
             },
+            query = new
+            {
+                active = context.QueryMetrics.Active,
+                queued = context.QueryMetrics.Queued,
+                total = context.QueryMetrics.Total,
+                avgDurationMs = context.QueryMetrics.AverageDurationMilliseconds,
+                maxDurationMs = context.QueryMetrics.MaxDurationMilliseconds,
+                timeouts = context.QueryMetrics.Timeouts,
+                failed = context.QueryMetrics.Failed,
+                rejected = context.QueryMetrics.Rejected,
+                concurrencyLimit = context.QueryConcurrencyLimit,
+            },
             warnings = BuildWarnings(context),
         };
     }
@@ -103,6 +117,16 @@ public static class StatsEndpoints
             warnings.Add($"已有 {context.Pipeline.Metrics.SpoiledBatches} 个批次写入失败并进入 spool。");
         }
 
+        if (context.QueryMetrics.Timeouts > 0)
+        {
+            warnings.Add($"查询超时累计 {context.QueryMetrics.Timeouts} 次（平均耗时 {context.QueryMetrics.AverageDurationMilliseconds} ms）。");
+        }
+
+        if (context.QueryMetrics.Rejected > 0)
+        {
+            warnings.Add($"查询并发已满导致拒绝累计 {context.QueryMetrics.Rejected} 次。");
+        }
+
         return warnings;
     }
 }
@@ -117,6 +141,8 @@ public static class StatsEndpoints
 /// <param name="DataDirectory">数据目录。</param>
 /// <param name="FreeBytes">磁盘剩余字节。</param>
 /// <param name="TrashBytes">trash 目录占用字节。</param>
+/// <param name="QueryMetrics">查询指标。</param>
+/// <param name="QueryConcurrencyLimit">查询并发上限。</param>
 public sealed record StatsContext(
     TraceDuck.Ingest.Pipeline.IngestionPipeline Pipeline,
     MetaDatabase Meta,
@@ -124,4 +150,6 @@ public sealed record StatsContext(
     string Version,
     string DataDirectory,
     long? FreeBytes,
-    long TrashBytes);
+    long TrashBytes,
+    TraceDuck.Core.Query.QueryMetrics QueryMetrics,
+    int QueryConcurrencyLimit);

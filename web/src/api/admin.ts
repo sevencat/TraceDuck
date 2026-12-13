@@ -6,6 +6,7 @@ import type {
   LogSearchRequest,
   LogSearchResponse,
   MetadataResponse,
+  OperationsResponse,
   SettingsSnapshot,
   StorageFilesResponse,
   UpdateSettingsRequest,
@@ -28,6 +29,22 @@ export function getMetadata(from: string, to: string, withCounts = true, signal?
   const query = new URLSearchParams({ from, to, withCounts: String(withCounts) })
 
   return request<MetadataResponse>(`/api/metadata/services?${query}`, { signal })
+}
+
+/** 操作名列表；传 `service` 时只统计该服务。 */
+export function getOperations(
+  from: string,
+  to: string,
+  service?: string | null,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ from, to })
+
+  if (service) {
+    query.set('service', service)
+  }
+
+  return request<OperationsResponse>(`/api/metadata/operations?${query}`, { signal })
 }
 
 /** 当前令牌是否有效（前端启动时判断要不要跳登录页）。设计文档 §9.10。 */

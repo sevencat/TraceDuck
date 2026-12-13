@@ -153,7 +153,12 @@ export interface TraceSpan {
   offsetUs: number
   durationUs: number
   status: SpanStatus
+  statusMessage?: string | null
   hasError: boolean
+  /** 父节点不在结果集中（断链或晚到）。 */
+  isOrphan: boolean
+  /** 是否有子节点（用于折叠按钮）。 */
+  hasChildren: boolean
   attributes?: Record<string, string> | null
   events?: string | null
 }
@@ -194,6 +199,18 @@ export interface MetadataResponse {
   services: { name: string; count: number }[]
   levels: LogLevel[]
   environments?: string[]
+  scannedDays?: string[]
+  durationMs?: number
+  warnings?: string[]
+}
+
+/** 操作名列表（Trace 筛选下拉）。 */
+export interface OperationsResponse {
+  service?: string | null
+  operations: { name: string; count: number }[]
+  scannedDays?: string[]
+  durationMs?: number
+  warnings?: string[]
 }
 
 /** API Key（脱敏）。 */

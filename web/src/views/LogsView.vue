@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify } from 'quasar'
 
@@ -42,6 +42,9 @@ const to = ref(toUrlTime(new Date()))
 
 const pageSize = 100
 
+/** 单次最多加载页数：约 1000 条，避免浏览器内存膨胀（§10.5.5）。 */
+const maxPages = 10
+
 // ---------------- 结果 ----------------
 
 const result = ref<LogSearchResponse | null>(null)
@@ -53,6 +56,17 @@ const selectedLog = ref<LogListItem | null>(null)
 /** 已加载的累计条数（"加载更多"用）。 */
 const loadedItems = ref<LogListItem[]>([])
 const cursor = ref<string | null>(null)
+
+/** 键盘导航当前行（-1 表示未选中）。 */
+const activeIndex = ref(-1)
+const listEl = ref<HTMLElement | null>(null)
+const keywordInput = ref<{ focus: () => void } | null>(null)
+
+/** 已加载页数（按累计条数推算，避免额外状态）。 */
+const pageCount = computed(() => Math.max(1, Math.ceil(loadedItems.value.length / pageSize)))
+
+/** 还有更多但已达单次上限。 */
+const reachedPageLimit = computed(() => !!result.value?.hasMore && pageCount.value >= maxPages)
 
 let controller: AbortController | null = null
 let refreshTimer: ReturnType<typeof setInterval> | null = null
@@ -165,6 +179,7 @@ async function runSearch(append = false): Promise<void> {
   if (!append) {
     cursor.value = null
     loadedItems.value = []
+    activeIndex.value = -1
   }
 
   const request = {
@@ -185,9 +200,17 @@ async function runSearch(append = false): Promise<void> {
   try {
     const response = await searchLogs(request, controller.signal)
 
-    if (append) {
+    if (append && result.value) {
+      // 第 2 页起后端不再重复 count、也不再算直方图与 facets，
+      // 这些只能取第一页的结果，否则"共 0 条"且图表被清空。
       loadedItems.value = [...loadedItems.value, ...response.items]
-      result.value = { ...response, items: loadedItems.value }
+      result.value = {
+        ...result.value,
+        items: loadedItems.value,
+        nextCursor: response.nextCursor ?? null,
+        hasMore: response.hasMore,
+        durationMs: response.durationMs,
+      }
     } else {
       loadedItems.value = response.items
       result.value = response
@@ -213,6 +236,11 @@ async function runSearch(append = false): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!cursor.value || loading.value) {
+    return
+  }
+
+  if (reachedPageLimit.value) {
+    Notify.create({ type: 'warning', message: `单次最多加载 ${maxPages} 页，请缩小时间范围后再检索` })
     return
   }
 
@@ -345,6 +373,12 @@ function resetFilters(): void {
   void runSearch()
 }
 
+/** 点击行：同步键盘游标并打开详情。 */
+function openRow(item: LogListItem, index: number): void {
+  activeIndex.value = index
+  selectedLog.value = item
+}
+
 async function copyRow(item: LogListItem): Promise<void> {
   const ok = await copyText(item.messagePreview ?? '')
 
@@ -352,6 +386,98 @@ async function copyRow(item: LogListItem): Promise<void> {
     type: ok ? 'positive' : 'warning',
     message: ok ? '正文已复制' : '复制失败',
   })
+}
+
+// ---------------- 键盘导航 ----------------
+
+/** 输入框 / 弹层里不处理快捷键，避免与输入和对话框冲突。 */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+
+  return (
+    target.isContentEditable ||
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.closest('.q-dialog') !== null
+  )
+}
+
+function moveActive(delta: number): void {
+  const items = result.value?.items ?? []
+
+  if (!items.length) {
+    return
+  }
+
+  const next = Math.min(Math.max(activeIndex.value + delta, 0), items.length - 1)
+  activeIndex.value = next
+
+  void nextTick(() => {
+    listEl.value?.querySelector<HTMLElement>(`[data-row-index="${next}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+/** `j/k` 移动、`Enter` 展开、`/` 聚焦关键词、`r` 刷新、`Esc` 关闭抽屉。 */
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+    return
+  }
+
+  // 抽屉打开时只认 Esc：关闭它，不把按键透传给底层列表
+  if (selectedLog.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      selectedLog.value = null
+    }
+
+    return
+  }
+
+  if (isTypingTarget(event.target) || customOpen.value) {
+    return
+  }
+
+  switch (event.key) {
+    case 'j':
+      event.preventDefault()
+      moveActive(1)
+      break
+
+    case 'k':
+      event.preventDefault()
+      moveActive(-1)
+      break
+
+    case 'Enter': {
+      const item = result.value?.items[activeIndex.value]
+
+      if (item) {
+        event.preventDefault()
+        selectedLog.value = item
+      }
+
+      break
+    }
+
+    case '/':
+      event.preventDefault()
+      keywordInput.value?.focus()
+      break
+
+    case 'r':
+      if (!loading.value) {
+        event.preventDefault()
+        void runSearch()
+      }
+
+      break
+
+    default:
+      break
+  }
 }
 
 // ---------------- 自动刷新 ----------------
@@ -388,7 +514,17 @@ watch(
 
 onMounted(async () => {
   readFromUrl()
+  window.addEventListener('keydown', onWindowKeydown)
   await Promise.all([runSearch(), loadMetadata()])
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWindowKeydown)
+
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
 })
 </script>
 
@@ -447,6 +583,7 @@ onMounted(async () => {
 
       <div class="td-querybar-row">
         <q-input
+          ref="keywordInput"
           v-model="keyword"
           dense
           outlined
@@ -579,15 +716,16 @@ onMounted(async () => {
       </aside>
 
       <!-- 列表 -->
-      <section class="td-loglist">
+      <section ref="listEl" class="td-loglist">
         <div class="td-loglist-head">
-          <span>
+          <span :title="`共 ${formatCount(result?.total ?? 0)} 条`">
             <template v-if="result">
-              共 {{ formatCount(result.total) }} 条 · 扫描
+              共 {{ formatCount(result.total) }} 条 · 已加载 {{ pageCount }} 页 · 扫描
               {{ result.scannedPartitions }} 个分区 · {{ result.durationMs }} ms
             </template>
             <template v-else>准备查询…</template>
           </span>
+          <span class="td-loglist-hint">j/k 选择 · Enter 展开 · / 搜索 · r 刷新</span>
         </div>
 
         <div v-if="loading && !result" class="td-loglist-loading">
@@ -616,15 +754,17 @@ onMounted(async () => {
 
         <template v-else-if="result">
           <div
-            v-for="item in result.items"
+            v-for="(item, index) in result.items"
             :key="item.logId"
             class="td-logrow"
+            :data-row-index="index"
             :class="{
               'td-row-clickable': true,
               'td-row-error': item.level === 'Error' || item.level === 'Fatal',
               'td-row-warn': item.level === 'Warn',
+              'td-row-active': index === activeIndex,
             }"
-            @click="selectedLog = item"
+            @click="openRow(item, index)"
           >
             <span class="td-logrow-time td-mono">{{ formatClock(item.timestamp) }}</span>
             <LevelBadge :level="item.level" />
@@ -658,16 +798,25 @@ onMounted(async () => {
           </div>
 
           <div class="td-loglist-foot">
-            <q-btn
-              v-if="result.hasMore"
-              flat
-              color="primary"
-              label="加载更多"
-              no-caps
-              :loading="loading"
-              @click="loadMore"
-            />
-            <span v-else class="td-loglist-end">已到底</span>
+            <template v-if="result.hasMore">
+              <q-btn
+                v-if="!reachedPageLimit"
+                flat
+                color="primary"
+                :label="`加载更多（第 ${pageCount + 1}/${maxPages} 页）`"
+                no-caps
+                :loading="loading"
+                @click="loadMore"
+              />
+              <div v-else class="td-loglist-limit">
+                <q-icon name="info" size="14px" />
+                <span>
+                  已达单次上限 {{ maxPages }} 页（约 {{ formatCount(loadedItems.length) }} 条），请缩小时间范围后再加载
+                </span>
+                <q-btn flat dense size="sm" color="primary" label="缩小到最近 1 小时" no-caps @click="applyPreset(1)" />
+              </div>
+            </template>
+            <span v-else class="td-loglist-end">已到底 · 共 {{ pageCount }} 页</span>
           </div>
         </template>
       </section>
@@ -675,6 +824,7 @@ onMounted(async () => {
 
     <LogDetailDrawer
       :item="selectedLog"
+      :keyword="keyword"
       @close="selectedLog = null"
       @filter="applyAttributeFilter"
     />
@@ -825,12 +975,37 @@ onMounted(async () => {
   position: sticky;
   top: 0;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 6px 12px;
   font-size: 11.5px;
   opacity: 0.66;
   background: color-mix(in srgb, var(--q-primary) 4%, transparent);
   backdrop-filter: blur(4px);
   border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+}
+
+/* 头部的统计文字可伸缩；窄视口下截断成一行，不竖排 */
+.td-loglist-head > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-loglist-hint {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+@media (max-width: 900px) {
+  .td-loglist-hint {
+    display: none;
+  }
 }
 
 .td-loglist-loading {
@@ -877,9 +1052,25 @@ onMounted(async () => {
   opacity: 0.7;
 }
 
+/* 键盘导航当前行 */
+.td-row-active,
+.td-row-active:hover {
+  background: rgba(25, 118, 210, 0.14);
+}
+
 .td-loglist-foot {
   padding: 12px;
   text-align: center;
+}
+
+.td-loglist-limit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  opacity: 0.75;
 }
 
 .td-loglist-end {

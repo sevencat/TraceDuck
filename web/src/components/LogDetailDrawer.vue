@@ -5,8 +5,10 @@ import { Notify } from 'quasar'
 import { getLogDetail } from '@/api/admin'
 import { describeError } from '@/api/client'
 import type { LogDetail, LogListItem } from '@/api/types'
+import HighlightText from '@/components/HighlightText.vue'
 import LevelBadge from '@/components/LevelBadge.vue'
 import { copyText, formatLocalTime } from '@/utils/format'
+import { countMatches } from '@/utils/highlight'
 
 /**
  * 日志详情抽屉。设计文档 §10.5.6。
@@ -17,6 +19,8 @@ import { copyText, formatLocalTime } from '@/utils/format'
 const props = defineProps<{
   /** 选中的列表项。 */
   item: LogListItem | null
+  /** 当前查询的关键词，用于正文/异常高亮。 */
+  keyword?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -62,6 +66,10 @@ const resourceEntries = computed(() => Object.entries(detail.value?.resource ?? 
 
 /** 原始 JSON（折叠视图用）。 */
 const rawJson = computed(() => (detail.value ? JSON.stringify(detail.value, null, 2) : ''))
+
+/** 当前关键词在正文 / 异常里的命中次数，用于提示"高亮了几处"。 */
+const messageMatchCount = computed(() => countMatches(detail.value?.message ?? '', props.keyword))
+const exceptionMatchCount = computed(() => countMatches(detail.value?.exception ?? '', props.keyword))
 
 async function copy(text: string, label: string): Promise<void> {
   const ok = await copyText(text)
@@ -134,12 +142,16 @@ async function copy(text: string, label: string): Promise<void> {
           <template v-else>
             <q-tab-panels v-model="tab" animated class="td-drawer-panels">
               <q-tab-panel name="message" class="td-drawer-panel">
-                <pre class="td-mono td-pre">{{ detail?.message || '（无正文）' }}</pre>
+                <div v-if="messageMatchCount" class="td-drawer-toolbar td-drawer-hit">
+                  关键词命中 {{ messageMatchCount }} 处
+                </div>
+                <pre v-if="detail?.message" class="td-mono td-pre"><HighlightText :text="detail.message ?? ''" :keyword="keyword" /></pre>
+                <div v-else class="td-drawer-empty">（无正文）</div>
               </q-tab-panel>
 
               <q-tab-panel name="exception" class="td-drawer-panel">
                 <template v-if="detail?.exception">
-                  <div class="td-drawer-toolbar">
+                  <div class="td-drawer-toolbar td-drawer-toolbar--row">
                     <q-btn
                       flat
                       dense
@@ -149,8 +161,11 @@ async function copy(text: string, label: string): Promise<void> {
                       no-caps
                       @click="copy(detail.exception, '异常堆栈')"
                     />
+                    <span v-if="exceptionMatchCount" class="td-drawer-hit">
+                      关键词命中 {{ exceptionMatchCount }} 处
+                    </span>
                   </div>
-                  <pre class="td-mono td-pre td-pre--error">{{ detail.exception }}</pre>
+                  <pre class="td-mono td-pre td-pre--error"><HighlightText :text="detail.exception ?? ''" :keyword="keyword" /></pre>
                 </template>
                 <div v-else class="td-drawer-empty">该日志没有异常堆栈</div>
               </q-tab-panel>
@@ -292,6 +307,19 @@ async function copy(text: string, label: string): Promise<void> {
 
 .td-drawer-toolbar {
   margin-bottom: 6px;
+}
+
+.td-drawer-toolbar--row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.td-drawer-hit {
+  font-size: 11.5px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
 }
 
 .td-pre {
