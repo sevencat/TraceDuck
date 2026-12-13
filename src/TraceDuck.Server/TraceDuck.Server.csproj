@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\TraceDuck.Core\TraceDuck.Core.csproj" />
+    <ProjectReference Include="..\TraceDuck.Storage\TraceDuck.Storage.csproj" />
+    <ProjectReference Include="..\TraceDuck.Ingest\TraceDuck.Ingest.csproj" />
+    <ProjectReference Include="..\TraceDuck.Query\TraceDuck.Query.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

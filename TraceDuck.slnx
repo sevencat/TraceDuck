@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TraceDuck.Core/TraceDuck.Core.csproj" />
+    <Project Path="src/TraceDuck.Ingest/TraceDuck.Ingest.csproj" />
+    <Project Path="src/TraceDuck.Query/TraceDuck.Query.csproj" />
+    <Project Path="src/TraceDuck.Server/TraceDuck.Server.csproj" />
+    <Project Path="src/TraceDuck.Storage/TraceDuck.Storage.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TraceDuck.UnitTests/TraceDuck.UnitTests.csproj" />
+  </Folder>
+</Solution>
