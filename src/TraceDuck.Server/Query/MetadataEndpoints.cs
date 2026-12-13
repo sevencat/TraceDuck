@@ -210,7 +210,7 @@ public static class MetadataEndpoints
 /// <param name="Authenticator">API Key 校验。</param>
 /// <param name="Authorizer">管理员鉴权。</param>
 public sealed record MetadataDependencies(
-    MetadataQueryService Metadata,
+    IMetadataQueryStore Metadata,
     QueryLimits Limits,
     ApiKeyAuthenticator Authenticator,
     AdminAuthorizer Authorizer);

@@ -2,37 +2,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DuckDB.NET.Data;
+using TraceDuck.Core.Query;
 using TraceDuck.Core.Time;
 using TraceDuck.Query.Sql;
 
 namespace TraceDuck.Query;
-
-/// <summary>一个元数据取值及其条数。</summary>
-/// <param name="Name">取值。</param>
-/// <param name="Count">条数。</param>
-public sealed record MetadataValue(string Name, long Count);
-
-/// <summary>元数据聚合结果。</summary>
-public sealed class MetadataResult
-{
-    /// <summary>服务列表（按条数降序）。</summary>
-    public IReadOnlyList<MetadataValue> Services { get; init; } = [];
-
-    /// <summary>环境列表（按条数降序）。</summary>
-    public IReadOnlyList<MetadataValue> Environments { get; init; } = [];
-
-    /// <summary>操作名列表（按条数降序）。</summary>
-    public IReadOnlyList<MetadataValue> Operations { get; init; } = [];
-
-    /// <summary>扫描的日文件。</summary>
-    public IReadOnlyList<string> ScannedDays { get; init; } = [];
-
-    /// <summary>耗时（毫秒）。</summary>
-    public long DurationMs { get; init; }
-
-    /// <summary>警告。</summary>
-    public IReadOnlyList<string> Warnings { get; init; } = [];
-}
 
 /// <summary>
 /// 元数据聚合：服务名、环境、操作名。设计文档 §9.7。
@@ -41,7 +15,7 @@ public sealed class MetadataResult
 /// 结果按 10 秒缓存，键为"时间窗 + 选项"，避免前端反复拉同一份列表。
 /// </para>
 /// </summary>
-public sealed class MetadataQueryService
+public sealed class MetadataQueryService : IMetadataQueryStore
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(10);
 

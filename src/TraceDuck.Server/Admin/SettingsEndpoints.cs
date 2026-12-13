@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
+using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
 
 namespace TraceDuck.Server.Admin;

@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Ingest.Pipeline;
+using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
 using TraceDuck.UnitTests.Support;
 
@@ -374,7 +375,7 @@ public sealed class IngestEndpointsTests : IClassFixture<IngestEndpointsTests.Fa
                 var generated = ApiKeyFormat.Generate();
                 var keyId = "k_" + Guid.NewGuid().ToString("N")[..12];
 
-                Services.GetRequiredService<MetaDatabase>().UpsertApiKey(new ApiKeyRecord
+                Services.GetRequiredService<IMetaStore>().UpsertApiKey(new ApiKeyRecord
                 {
                     KeyId = keyId,
                     Name = "test",
@@ -392,7 +393,7 @@ public sealed class IngestEndpointsTests : IClassFixture<IngestEndpointsTests.Fa
         }
 
         public IReadOnlyList<ApiKeyRecord> ListKeys() =>
-            Services.GetRequiredService<MetaDatabase>().ListApiKeys();
+            Services.GetRequiredService<IMetaStore>().ListApiKeys();
 
         public async Task FlushAsync()
         {

@@ -1,6 +1,4 @@
-using TraceDuck.Core.Query;
-
-namespace TraceDuck.Query;
+namespace TraceDuck.Core.Query;
 
 /// <summary>直方图的一根柱子（时间桶）。</summary>
 /// <param name="From">桶起点（UTC）。</param>
@@ -16,6 +14,10 @@ public sealed record FacetValue(string Value, long Count);
 
 /// <summary>
 /// 日志检索结果。设计文档 §8.3、§9.3。
+/// <para>
+/// 与存储后端无关：DuckDB 与 SQLite 实现都返回这个形状，
+/// 因此分页、直方图归并、facet 合并的语义在各后端保持同一口径。
+/// </para>
 /// </summary>
 public sealed class LogSearchResult
 {

@@ -1,4 +1,4 @@
-namespace TraceDuck.Storage;
+namespace TraceDuck.Core.Storage;
 
 /// <summary>
 /// 日文件状态。设计文档 §5.2、§5.5.1。

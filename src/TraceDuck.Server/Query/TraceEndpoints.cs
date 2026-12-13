@@ -356,7 +356,7 @@ public static class TraceEndpoints
 /// <param name="Authenticator">API Key 校验。</param>
 /// <param name="Authorizer">管理员鉴权。</param>
 public sealed record TraceQueryDependencies(
-    TraceQueryService Traces,
+    ITraceQueryStore Traces,
     QueryLimits Limits,
     QueryGate Gate,
     Func<int> RetentionDays,

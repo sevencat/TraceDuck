@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using TraceDuck.Core.Storage;
 using TraceDuck.Server.Auth;
 using TraceDuck.Storage;
 
@@ -8,22 +9,22 @@ namespace TraceDuck.Server.Admin;
 /// <summary>
 /// 管理接口的依赖集合。
 /// </summary>
-/// <param name="Meta">元数据库（Key 列表、日文件注册表、设置）。</param>
+/// <param name="Meta">元数据库（设置、API Key、日文件注册表）。</param>
 /// <param name="Authorizer">管理员鉴权。</param>
 /// <param name="Authenticator">API Key 校验（用于让缓存失效）。</param>
 /// <param name="Limiter">按 IP 的鉴权失败限流。</param>
-/// <param name="DayFiles">日文件管理（手动删除某天时使用）。</param>
+/// <param name="DayFiles">遥测存储目录（手动删除某天时使用）。</param>
 /// <param name="StorageOptions">存储配置（设置项的回落值）。</param>
 /// <param name="DataDirectory">数据根目录。</param>
 /// <param name="FreeDiskBytes">剩余磁盘空间读取器。</param>
 /// <param name="Version">程序版本。</param>
 /// <param name="Logger">日志。</param>
 public sealed record AdminDependencies(
-    MetaDatabase Meta,
+    IMetaStore Meta,
     AdminAuthorizer Authorizer,
     ApiKeyAuthenticator Authenticator,
     AuthAttemptLimiter Limiter,
-    DayFileManager DayFiles,
+    IStorageCatalog DayFiles,
     StorageOptions StorageOptions,
     string DataDirectory,
     Func<long?> FreeDiskBytes,
@@ -145,7 +146,7 @@ public static class StatsEndpoints
 /// <param name="QueryConcurrencyLimit">查询并发上限。</param>
 public sealed record StatsContext(
     TraceDuck.Ingest.Pipeline.IngestionPipeline Pipeline,
-    MetaDatabase Meta,
+    IMetaStore Meta,
     Stopwatch Uptime,
     string Version,
     string DataDirectory,

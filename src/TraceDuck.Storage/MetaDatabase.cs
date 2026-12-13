@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using DuckDB.NET.Data;
+using TraceDuck.Core.Storage;
 using TraceDuck.Core.Time;
 
 namespace TraceDuck.Storage;
@@ -11,7 +12,7 @@ namespace TraceDuck.Storage;
 /// 单实例、单连接持有；所有方法串行执行（由调用方保证或由本类加锁）。
 /// </para>
 /// </summary>
-public sealed class MetaDatabase : IDisposable
+public sealed class MetaDatabase : IMetaStore, IDisposable
 {
     /// <summary>当前元数据库结构版本。</summary>
     public const int CurrentSchemaVersion = 1;

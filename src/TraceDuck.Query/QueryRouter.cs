@@ -30,7 +30,7 @@ public sealed class QueryRouter
     /// </summary>
     public IReadOnlyList<QueryTarget> Resolve(TimeRange range)
     {
-        var existing = _dayFiles.ListDayFiles();
+        var existing = _dayFiles.ListDays();
         var targets = new List<QueryTarget>(existing.Count);
 
         foreach (var day in range.Days())

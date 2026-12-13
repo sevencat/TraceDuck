@@ -1,3 +1,4 @@
+using TraceDuck.Core.Query;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Core.Time;
 using TraceDuck.Query;

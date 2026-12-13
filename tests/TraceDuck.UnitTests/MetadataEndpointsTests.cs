@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Telemetry;
+using TraceDuck.Core.Ingest;
+using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Writers;
 
@@ -244,7 +246,7 @@ public sealed class MetadataEndpointsTests : IClassFixture<MetadataEndpointsTest
 
             _seeded = true;
 
-            var writer = Services.GetRequiredService<TelemetryWriter>();
+            var writer = Services.GetRequiredService<ITelemetrySink>();
 
             var logs = new List<LogEntry>
             {
@@ -292,7 +294,7 @@ public sealed class MetadataEndpointsTests : IClassFixture<MetadataEndpointsTest
             var generated = ApiKeyFormat.Generate();
             var keyId = "k_" + Guid.NewGuid().ToString("N")[..12];
 
-            Services.GetRequiredService<MetaDatabase>().UpsertApiKey(new ApiKeyRecord
+            Services.GetRequiredService<IMetaStore>().UpsertApiKey(new ApiKeyRecord
             {
                 KeyId = keyId,
                 Name = "test",

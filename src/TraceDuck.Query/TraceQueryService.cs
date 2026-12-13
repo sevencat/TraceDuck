@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using DuckDB.NET.Data;
@@ -15,7 +15,7 @@ namespace TraceDuck.Query;
 /// 详情先按主键定位再加时间窗读 Span/Log 分区。
 /// </para>
 /// </summary>
-public sealed class TraceQueryService
+public sealed class TraceQueryService : ITraceQueryStore
 {
     private const int MaxParallelDays = 4;
 
@@ -106,7 +106,7 @@ public sealed class TraceQueryService
         }
 
         using var gate = new SemaphoreSlim(MaxParallelDays);
-        var partials = new DayTracePartial[targets.Count];
+        var partials = new TraceQueryPartial[targets.Count];
         var tasks = new List<Task>(targets.Count);
 
         for (var i = 0; i < targets.Count; i++)
@@ -134,7 +134,7 @@ public sealed class TraceQueryService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    partials[index] = DayTracePartial.Failed(target.Day, ex.Message);
+                    partials[index] = TraceQueryPartial.Failed(target.Day, ex.Message);
                 }
                 finally
                 {
@@ -145,57 +145,6 @@ public sealed class TraceQueryService
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        foreach (var partial in partials)
-        {
-            if (partial.Error is not null)
-            {
-                warnings.Add($"{partial.Day:yyyyMMdd}：{partial.Error}");
-            }
-        }
-
-        // 跨天合并：同一 trace 可能在两个日文件各有一行
-        var merged = new Dictionary<string, TraceSummaryRow>(StringComparer.Ordinal);
-
-        foreach (var partial in partials)
-        {
-            if (partial.Error is not null)
-            {
-                continue;
-            }
-
-            foreach (var row in partial.Items)
-            {
-                if (!merged.TryGetValue(row.TraceId, out var existing))
-                {
-                    merged[row.TraceId] = row;
-                    continue;
-                }
-
-                merged[row.TraceId] = Merge(existing, row);
-            }
-        }
-
-        var ordered = merged.Values.ToList();
-
-        ordered.Sort(descending
-            ? static (left, right) => CompareRows(right, left)
-            : static (left, right) => CompareRows(left, right));
-
-        var hasMore = ordered.Count > effectivePageSize;
-        var page = hasMore ? ordered.Take(effectivePageSize).ToList() : ordered;
-
-        string? nextCursor = null;
-
-        if (hasMore && page.Count > 0)
-        {
-            var last = page[^1];
-            nextCursor = Core.Query.Cursor.Encode(last.StartTime, last.TraceId);
-        }
-
-        // 跨天时同一 trace 被合并，总数按合并后去重计数
-        var total = merged.Count;
-        var totalIsExact = targets.Count == 1 && tagCandidateIds is null;
-
         if (tagCandidateIds is not null)
         {
             warnings.Add($"Tag 过滤扫描了 {tagCandidateIds.Count} 条候选链路。");
@@ -203,52 +152,27 @@ public sealed class TraceQueryService
 
         stopwatch.Stop();
 
+        var result = TraceResultMerger.Merge(
+            partials,
+            effectivePageSize,
+            descending,
+            totalIsExact: targets.Count == 1 && tagCandidateIds is null,
+            warnings);
+
         return new TraceSearchResult
         {
-            Items = page,
-            Total = total,
-            TotalIsExact = totalIsExact,
-            HasMore = hasMore,
-            NextCursor = nextCursor,
-            ScannedDays = targets.Select(static t => t.Day.ToString("yyyyMMdd", CultureInfo.InvariantCulture)).ToArray(),
+            Items = result.Items,
+            Total = result.Total,
+            TotalIsExact = result.TotalIsExact,
+            HasMore = result.HasMore,
+            NextCursor = result.NextCursor,
+            ScannedDays = result.ScannedDays,
             DurationMs = stopwatch.ElapsedMilliseconds,
-            Warnings = warnings,
+            Warnings = result.Warnings,
         };
     }
 
-    /// <summary>跨天同 trace 合并：时间取并集、计数累加、错误取或、完整性取与。</summary>
-    private static TraceSummaryRow Merge(TraceSummaryRow left, TraceSummaryRow right)
-    {
-        var start = left.StartTime <= right.StartTime ? left.StartTime : right.StartTime;
-        var end = (left.EndTime, right.EndTime) switch
-        {
-            (null, null) => (DateTime?)null,
-            (null, { } r) => r,
-            ({ } l, null) => l,
-            ({ } l, { } r) => l >= r ? l : r,
-        };
-
-        return new TraceSummaryRow(
-            left.TraceId,
-            left.RootService ?? right.RootService,
-            left.RootOperation ?? right.RootOperation,
-            start,
-            end,
-            end is null ? Math.Max(left.DurationUs, right.DurationUs) : (long)Math.Max(0, (end.Value - start).TotalMicroseconds),
-            left.SpanCount + right.SpanCount,
-            left.ErrorCount + right.ErrorCount,
-            left.HasError || right.HasError,
-            left.IsIncomplete && right.IsIncomplete);
-    }
-
-    private static int CompareRows(TraceSummaryRow left, TraceSummaryRow right)
-    {
-        var byTime = left.StartTime.CompareTo(right.StartTime);
-
-        return byTime != 0 ? byTime : string.CompareOrdinal(left.TraceId, right.TraceId);
-    }
-
-    private async Task<DayTracePartial> QueryDayAsync(
+    private async Task<TraceQueryPartial> QueryDayAsync(
         QueryTarget target,
         TimeRange range,
         TraceQueryFilters filters,
@@ -263,7 +187,7 @@ public sealed class TraceQueryService
 
         if (handle is null)
         {
-            return DayTracePartial.Failed(target.Day, "日文件不存在");
+            return TraceQueryPartial.Failed(target.Day, "日文件不存在");
         }
 
         var connection = handle.Acquire();
@@ -311,7 +235,7 @@ public sealed class TraceQueryService
                     !reader.IsDBNull(9) && reader.GetBoolean(9)));
             }
 
-            return new DayTracePartial(target.Day, rows, null);
+            return new TraceQueryPartial { Day = target.Day, Items = rows };
         }
         finally
         {
@@ -486,7 +410,6 @@ public sealed class TraceQueryService
             return null;
         }
 
-        var warnings = new List<string>();
         var start = summary.StartTime;
         var end = summary.EndTime ?? summary.StartTime.AddMicroseconds(Math.Max(1, summary.DurationUs));
 
@@ -498,33 +421,6 @@ public sealed class TraceQueryService
 
         var spans = await ReadSpansAsync(traceId, spanRange, cancellationToken).ConfigureAwait(false);
 
-        if (spans.Count == 0)
-        {
-            warnings.Add("没有读到该链路的 Span 明细，可能已过保留期。");
-        }
-
-        var tree = TraceTreeBuilder.Build(spans, _limits.TraceMaxSpans);
-
-        if (tree.Truncated)
-        {
-            warnings.Add($"Span 数超过上限 {_limits.TraceMaxSpans}，仅返回前 {tree.Spans.Count} 个。");
-        }
-
-        if (tree.OrphanCount > 0)
-        {
-            warnings.Add($"有 {tree.OrphanCount} 个 Span 的父节点不在结果集中（断链或晚到）。");
-        }
-
-        if (tree.CycleCount > 0)
-        {
-            warnings.Add($"检测到 {tree.CycleCount} 个父子环，已跳过重复节点。");
-        }
-
-        if (tree.DuplicateCount > 0)
-        {
-            warnings.Add($"有 {tree.DuplicateCount} 个重复的 span_id，已按首条去重。");
-        }
-
         // 日志：前后各 5 分钟，最多 1000 条
         var logRange = TimeRange.Create(
             start.AddMinutes(-5),
@@ -534,36 +430,13 @@ public sealed class TraceQueryService
         var logs = await ReadLogsAsync(traceId, logRange, _limits.TraceMaxLogs + 1, cancellationToken)
             .ConfigureAwait(false);
 
-        var logsTruncated = logs.Count > _limits.TraceMaxLogs;
-
-        if (logsTruncated)
-        {
-            logs = logs.Take(_limits.TraceMaxLogs).ToList();
-            warnings.Add($"关联日志超过 {_limits.TraceMaxLogs} 条，已截断。");
-        }
-
-        // 汇总用建树结果校正：汇总表可能因崩溃少计
-        var services = tree.Services.Count > 0 ? tree.Services : summary.RootService is null ? [] : [summary.RootService];
-
-        return new TraceDetailResult
-        {
-            TraceId = traceId,
-            StartTime = tree.Spans.Count > 0 ? tree.StartTime : start,
-            EndTime = tree.Spans.Count > 0 ? tree.EndTime : end,
-            TotalDurationUs = tree.Spans.Count > 0 ? tree.TotalDurationUs : Math.Max(1, summary.DurationUs),
-            RootService = summary.RootService ?? tree.Spans.FirstOrDefault(static s => s.Depth == 0)?.Service,
-            RootOperation = summary.RootOperation ?? tree.Spans.FirstOrDefault(static s => s.Depth == 0)?.Operation,
-            SpanCount = tree.Spans.Count > 0 ? tree.Spans.Count : summary.SpanCount,
-            ErrorCount = tree.Spans.Count > 0 ? tree.ErrorCount : summary.ErrorCount,
-            Services = services,
-            Incomplete = summary.IsIncomplete || tree.Spans.Count == 0,
-            OrphanCount = tree.OrphanCount,
-            Truncated = tree.Truncated,
-            Warnings = warnings,
-            Spans = tree.Spans,
-            Logs = logs,
-            LogsTruncated = logsTruncated,
-        };
+        return TraceDetailAssembler.Assemble(
+            traceId,
+            summary,
+            spans,
+            logs,
+            _limits.TraceMaxSpans,
+            _limits.TraceMaxLogs);
     }
 
     /// <summary>
@@ -635,7 +508,7 @@ public sealed class TraceQueryService
                     !reader.IsDBNull(8) && reader.GetBoolean(8),
                     !reader.IsDBNull(9) && reader.GetBoolean(9));
 
-                best = best is null ? row : Merge(best, row);
+                best = best is null ? row : TraceResultMerger.MergeSummary(best, row);
 
                 // 提示模式下把所有命中的天合并；兜底模式找到一条即停
                 if (from is null)
@@ -715,7 +588,7 @@ public sealed class TraceQueryService
                         reader.IsDBNull(8) ? 0 : Convert.ToInt64(reader.GetValue(8), CultureInfo.InvariantCulture),
                         reader.IsDBNull(9) ? "Unset" : reader.GetString(9),
                         reader.IsDBNull(10) ? null : reader.GetString(10),
-                        ParseJsonMap(reader.IsDBNull(11) ? null : reader.GetString(11)),
+                        AttributeJson.Parse(reader.IsDBNull(11) ? null : reader.GetString(11)),
                         reader.IsDBNull(12) ? null : reader.GetString(12)));
                 }
             }
@@ -791,7 +664,7 @@ public sealed class TraceQueryService
                         !reader.IsDBNull(8) && reader.GetBoolean(8),
                         reader.IsDBNull(9) ? null : reader.GetString(9),
                         reader.IsDBNull(10) ? null : reader.GetString(10),
-                        ParseJsonMap(reader.IsDBNull(11) ? null : reader.GetString(11))));
+                        AttributeJson.Parse(reader.IsDBNull(11) ? null : reader.GetString(11))));
                 }
             }
             finally
@@ -818,44 +691,6 @@ public sealed class TraceQueryService
     }
 
     private static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
-
-    private static IReadOnlyDictionary<string, string>? ParseJsonMap(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(json, JsonOptions);
-
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                map[property.Name] = property.Value.ValueKind == JsonValueKind.String
-                    ? property.Value.GetString() ?? string.Empty
-                    : property.Value.GetRawText();
-            }
-
-            return map;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed record DayTracePartial(DateOnly Day, IReadOnlyList<TraceSummaryRow> Items, string? Error)
-    {
-        public static DayTracePartial Failed(DateOnly day, string error) => new(day, [], error);
-    }
 }
 
 /// <summary>时间跨度扩展的小工具。</summary>

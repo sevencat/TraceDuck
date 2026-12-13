@@ -31,7 +31,7 @@ public sealed class DayFileBusyException : InvalidOperationException
 /// 但把只读句柄升级为读写、或删除文件，必须等全部连接归还。
 /// </para>
 /// </summary>
-public sealed class DayFileManager : IDisposable
+public sealed class DayFileManager : IStorageCatalog, IDisposable
 {
     private readonly StoragePaths _paths;
     private readonly StorageOptions _options;
@@ -279,7 +279,7 @@ public sealed class DayFileManager : IDisposable
     }
 
     /// <summary>已存在的日文件日期，按升序。</summary>
-    public IReadOnlyList<DateOnly> ListDayFiles() => _paths.EnumerateDayFiles().ToArray();
+    public IReadOnlyList<DateOnly> ListDays() => _paths.EnumerateDayFiles().ToArray();
 
     /// <inheritdoc />
     public void Dispose()

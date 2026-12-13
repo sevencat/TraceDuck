@@ -141,7 +141,7 @@ public sealed class AdminAuthorizerTests : IDisposable
         var authorizer = CreateAuthorizer(null);
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new Storage.ApiKeyRecord
+        _environment.Meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
         {
             KeyId = "k_admin",
             Name = "admin-key",
@@ -163,7 +163,7 @@ public sealed class AdminAuthorizerTests : IDisposable
         var authorizer = CreateAuthorizer(null);
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new Storage.ApiKeyRecord
+        _environment.Meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
         {
             KeyId = "k_ingest",
             Name = "ingest-key",

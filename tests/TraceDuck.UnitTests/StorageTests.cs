@@ -1,5 +1,6 @@
 using DuckDB.NET.Data;
 using TraceDuck.Core.Configuration;
+using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
 
 namespace TraceDuck.UnitTests;
@@ -328,7 +329,7 @@ public sealed class StorageEnvironmentTests : IDisposable
         (await environment.DayFiles.OpenForWriteAsync(second)).Dispose();
         (await environment.DayFiles.OpenForWriteAsync(first)).Dispose();
 
-        Assert.Equal([first, second], environment.DayFiles.ListDayFiles());
+        Assert.Equal([first, second], environment.DayFiles.ListDays());
         Assert.Equal([first, second], environment.Paths.EnumerateDayFiles());
     }
 

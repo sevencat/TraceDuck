@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using TraceDuck.Core.Security;
+using TraceDuck.Core.Storage;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
 using TraceDuck.Storage;

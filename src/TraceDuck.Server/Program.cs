@@ -1,14 +1,16 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using TraceDuck.Ingest.Otlp;
 using TraceDuck.Ingest.Pipeline;
 using TraceDuck.Core.Query;
+using TraceDuck.Core.Storage;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Query;
 using TraceDuck.Server.Admin;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
 using TraceDuck.Server.Query;
+using TraceDuck.Server.Storage;
 using TraceDuck.Server.WebUi;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Logging;
@@ -45,11 +47,11 @@ if (queryLimits.Validate() is { } queryLimitError)
 
 // ---------- 存储 ----------
 
-StorageEnvironment environment;
+StorageRuntime storage;
 
 try
 {
-    environment = StorageEnvironment.Open(storageOptions, AppContext.BaseDirectory);
+    storage = await StorageRuntime.OpenAsync(storageOptions, queryLimits, AppContext.BaseDirectory);
 }
 catch (Exception ex)
 {
@@ -58,7 +60,7 @@ catch (Exception ex)
 }
 
 // spool 固定落在数据目录下，避免与实例锁/日文件分处不同磁盘
-ingestOptions.SpoolDirectory = environment.Paths.SpoolDirectory;
+ingestOptions.SpoolDirectory = storage.Paths.SpoolDirectory;
 httpOptions.Validate();
 ingestOptions.Validate();
 
@@ -67,7 +69,7 @@ ingestOptions.Validate();
 var fileLoggingEnabled = builder.Configuration.GetValue("Logging:File:Enabled", true);
 var fileLoggerOptions = new FileLoggerOptions
 {
-    Directory = environment.Paths.LogsDirectory,
+    Directory = storage.Paths.LogsDirectory,
     RetainDays = builder.Configuration.GetValue("Logging:RetainDays", 7),
     MinLevel = builder.Configuration.GetValue("Logging:File:MinLevel", LogLevel.Information),
     MaxFileBytes = builder.Configuration.GetValue("Logging:File:MaxFileBytes", 32L * 1024 * 1024),
@@ -82,12 +84,31 @@ if (fileLoggingEnabled)
     builder.Logging.AddProvider(fileLogger);
 }
 
-builder.Services.AddSingleton(environment);
-builder.Services.AddSingleton(environment.Paths);
-builder.Services.AddSingleton(environment.Meta);
-builder.Services.AddSingleton(environment.DayFiles);
-builder.Services.AddSingleton(environment.Options);
+builder.Services.AddSingleton(storage);
+builder.Services.AddSingleton(storage.Paths);
+builder.Services.AddSingleton(storage.Options);
+
+// 接入层只依赖抽象：具体后端由 StorageRuntime 按 Storage:Backend 装配
+builder.Services.AddSingleton(storage.Meta);
+builder.Services.AddSingleton(storage.Catalog);
+builder.Services.AddSingleton(storage.Writer);
+builder.Services.AddSingleton(storage.Logs);
+builder.Services.AddSingleton(storage.Traces);
+builder.Services.AddSingleton(storage.Metadata);
 builder.Services.AddSingleton(GetVersion());
+
+// DuckDB 后端额外注册具体类型：集成测试与诊断需要直接拿 DayFileHandle 读原始分区表、
+// 以及直接调用具体写入器。SQLite 后端不注册（它没有日文件句柄这个概念）。
+if (storage.DuckDbEnvironment is { } duckEnvironment)
+{
+    builder.Services.AddSingleton(duckEnvironment);
+    builder.Services.AddSingleton(duckEnvironment.DayFiles);
+
+    if (storage.Writer is TelemetryWriter duckWriter)
+    {
+        builder.Services.AddSingleton(duckWriter);
+    }
+}
 
 builder.Services.AddSingleton(ingestOptions);
 builder.Services.AddSingleton(httpOptions);
@@ -95,13 +116,6 @@ builder.Services.AddSingleton(telemetryLimits);
 builder.Services.AddSingleton(queryLimits);
 builder.Services.AddSingleton<QueryMetrics>();
 builder.Services.AddSingleton(sp => new QueryGate(20, sp.GetRequiredService<QueryMetrics>()));
-builder.Services.AddSingleton<QueryRouter>();
-builder.Services.AddSingleton<LogQueryService>();
-builder.Services.AddSingleton<TraceQueryService>();
-builder.Services.AddSingleton<MetadataQueryService>();
-builder.Services.AddSingleton<TelemetryWriter>();
-builder.Services.AddSingleton<TraceDuck.Core.Ingest.ITelemetrySink>(
-    sp => sp.GetRequiredService<TelemetryWriter>());
 builder.Services.AddSingleton<IngestionPipeline>();
 builder.Services.AddSingleton<ApiKeyAuthenticator>();
 builder.Services.AddSingleton(authOptions);
@@ -119,31 +133,31 @@ builder.Services.AddSingleton(sp => new IngestDependencies(
     telemetryLimits,
     sp.GetRequiredService<ILogger<IngestDependencies>>()));
 builder.Services.AddSingleton(sp => new AdminDependencies(
-    environment.Meta,
+    storage.Meta,
     sp.GetRequiredService<AdminAuthorizer>(),
     sp.GetRequiredService<ApiKeyAuthenticator>(),
     sp.GetRequiredService<AuthAttemptLimiter>(),
-    environment.DayFiles,
-    environment.Options,
-    environment.Paths.Root,
-    environment.GetFreeDiskBytes,
+    storage.Catalog,
+    storage.Options,
+    storage.Paths.Root,
+    storage.GetFreeDiskBytes,
     GetVersion(),
     sp.GetRequiredService<ILogger<AdminDependencies>>()));
 builder.Services.AddSingleton(sp => new QueryDependencies(
-    sp.GetRequiredService<LogQueryService>(),
+    storage.Logs,
     queryLimits,
     sp.GetRequiredService<QueryGate>(),
     sp.GetRequiredService<ApiKeyAuthenticator>(),
     sp.GetRequiredService<AdminAuthorizer>()));
 builder.Services.AddSingleton(sp => new TraceQueryDependencies(
-    sp.GetRequiredService<TraceQueryService>(),
+    storage.Traces,
     queryLimits,
     sp.GetRequiredService<QueryGate>(),
-    () => environment.Meta.GetSettingInt("retention_days", environment.Options.RetentionDays),
+    () => storage.Meta.GetSettingInt("retention_days", storage.Options.RetentionDays),
     sp.GetRequiredService<ApiKeyAuthenticator>(),
     sp.GetRequiredService<AdminAuthorizer>()));
 builder.Services.AddSingleton(sp => new MetadataDependencies(
-    sp.GetRequiredService<MetadataQueryService>(),
+    storage.Metadata,
     queryLimits,
     sp.GetRequiredService<ApiKeyAuthenticator>(),
     sp.GetRequiredService<AdminAuthorizer>()));
@@ -157,9 +171,9 @@ pipeline.Start();
 
 app.Logger.LogInformation(
     "TraceDuck 启动：DataDir={DataDir} 保留 {RetentionDays} 天 磁盘上限 {MaxDiskBytes} 字节（0 表示不限）",
-    environment.Paths.Root,
-    environment.Options.RetentionDays,
-    environment.Options.MaxDiskBytes);
+    storage.Paths.Root,
+    storage.Options.RetentionDays,
+    storage.Options.MaxDiskBytes);
 
 app.Logger.LogInformation(
     "接入管线：队列容量 {Capacity}，批大小 {BatchSize}，刷盘间隔 {FlushIntervalMs} ms，限流 {RateLimit}",
@@ -170,7 +184,7 @@ app.Logger.LogInformation(
 
 app.Logger.LogInformation(
     "内部日志：{LogDirectory}（保留 {RetainDays} 天，按 UTC 天滚动）",
-    environment.Paths.LogsDirectory,
+    storage.Paths.LogsDirectory,
     fileLoggerOptions.RetainDays);
 
 if (!app.Services.GetRequiredService<AdminAuthorizer>().HasAdminToken)
@@ -226,9 +240,9 @@ app.MapGet("/healthz", () => Results.Ok(new
     logFile = fileLogger?.CurrentFilePath,
 }));
 
-app.MapGet("/readyz", (StorageEnvironment env) =>
+app.MapGet("/readyz", (StorageRuntime runtime) =>
 {
-    var (ready, reason) = env.CheckReadiness();
+    var (ready, reason) = runtime.CheckReadiness();
 
     return ready
         ? Results.Ok(new { status = "ready" })
@@ -255,12 +269,12 @@ app.MapGet("/api/stats", (HttpContext context, AdminDependencies deps) =>
 
     var snapshot = StatsEndpoints.BuildSnapshot(new StatsContext(
         pipeline,
-        environment.Meta,
+        storage.Meta,
         uptime,
         GetVersion(),
-        environment.Paths.Root,
-        environment.GetFreeDiskBytes(),
-        GetDirectoryBytes(environment.Paths.TrashDirectory),
+        storage.Paths.Root,
+        storage.GetFreeDiskBytes(),
+        GetDirectoryBytes(storage.Paths.TrashDirectory),
         app.Services.GetRequiredService<QueryMetrics>(),
         app.Services.GetRequiredService<QueryGate>().MaxConcurrency));
 
@@ -310,7 +324,7 @@ finally
     }
 
     await pipeline.DisposeAsync();
-    environment.Dispose();
+    storage.Dispose();
 }
 
 return 0;

@@ -385,13 +385,13 @@ public static class LogEndpoints
 /// <summary>
 /// 查询端点的依赖集合。
 /// </summary>
-/// <param name="Logs">日志查询服务。</param>
+/// <param name="Logs">日志查询后端（DuckDB 或 SQLite，由配置决定）。</param>
 /// <param name="Limits">限制。</param>
 /// <param name="Gate">并发闸门与指标（与链路查询共用）。</param>
 /// <param name="Authenticator">API Key 校验。</param>
 /// <param name="Authorizer">管理员鉴权（浏览器令牌与 loopback）。</param>
 public sealed record QueryDependencies(
-    LogQueryService Logs,
+    ILogQueryStore Logs,
     QueryLimits Limits,
     QueryGate Gate,
     ApiKeyAuthenticator Authenticator,

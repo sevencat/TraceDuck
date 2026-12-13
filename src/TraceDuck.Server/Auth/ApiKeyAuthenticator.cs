@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using TraceDuck.Core.Security;
-using TraceDuck.Storage;
+using TraceDuck.Core.Storage;
 
 namespace TraceDuck.Server.Auth;
 
@@ -45,12 +45,12 @@ public sealed class ApiKeyAuthenticator
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TouchInterval = TimeSpan.FromMinutes(1);
 
-    private readonly MetaDatabase _meta;
+    private readonly IMetaStore _meta;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, CacheEntry> _byPrefix = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _lastTouch = new(StringComparer.Ordinal);
 
-    public ApiKeyAuthenticator(MetaDatabase meta, TimeProvider? timeProvider = null)
+    public ApiKeyAuthenticator(IMetaStore meta, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(meta);
 

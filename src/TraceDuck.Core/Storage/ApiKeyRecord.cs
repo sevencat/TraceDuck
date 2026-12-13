@@ -1,6 +1,6 @@
 using TraceDuck.Core.Security;
 
-namespace TraceDuck.Storage;
+namespace TraceDuck.Core.Storage;
 
 /// <summary>
 /// API Key 的存储记录（不含明文）。设计文档 §5.2、§11.1。
