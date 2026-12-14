@@ -14,12 +14,34 @@ internal static class SqliteConnectionFactory
     /// <summary>页缓存 256 MB：默认 2 MB 会让区间扫描退化成随机 I/O（对比 spike 实测）。</summary>
     private const int CacheSizeKib = -262_144;
 
-    /// <summary>打开读写连接（文件不存在则创建）。</summary>
+    /// <summary>
+    /// 打开读写连接（文件不存在则创建）。
+    /// <para>
+    /// 新建文件时<b>第一件事</b>就是设页大小：<c>PRAGMA page_size</c> 只对尚未初始化的数据库生效，
+    /// 而 <c>journal_mode=WAL</c> 本身就会写数据库头、把页大小定死。
+    /// 顺序写反了会被静默忽略（实测过）。
+    /// </para>
+    /// </summary>
     public static SqliteConnection OpenReadWrite(string path)
     {
+        var created = !File.Exists(path);
         var connection = Create(path, SqliteOpenMode.ReadWriteCreate);
-        ApplyPragmas(connection, readOnly: false);
-        return connection;
+
+        try
+        {
+            if (created)
+            {
+                Execute(connection, SqliteSchema.PageSizePragma);
+            }
+
+            ApplyPragmas(connection, readOnly: false);
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

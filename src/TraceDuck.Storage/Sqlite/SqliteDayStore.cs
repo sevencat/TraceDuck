@@ -29,6 +29,9 @@ public sealed class SqliteDayStore : IStorageCatalog, IDisposable
         _meta = meta;
     }
 
+    /// <summary>日文件的页大小（字节）。见 <see cref="SqliteSchema.PageSize"/>。</summary>
+    public static int PageSize => SqliteSchema.PageSize;
+
     /// <summary>某天日文件的绝对路径。</summary>
     public string DayFilePath(DateOnly day) => Path.Combine(_paths.TelemetryDirectory, SqliteSchema.DayFileName(day));
 

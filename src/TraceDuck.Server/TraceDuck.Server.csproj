@@ -16,6 +16,19 @@
   </ItemGroup>
 
   <!--
+    服务自身的内部日志用 NLog：控制台 + 按天滚动的文件（设计文档 §12）。
+    nlog.config 随程序复制到输出目录，运维可直接改布局而不用重新编译。
+  -->
+  <ItemGroup>
+    <PackageReference Include="NLog" Version="6.2.2" />
+    <PackageReference Include="NLog.Extensions.Logging" Version="6.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
     内嵌 Web UI（设计文档 §13.2）。
     产物由 web/ 生成：`npm run build` 会把 index.html.gz 写回 WebUI/。
     发布目录里不需要再带静态文件，exe 自带界面。

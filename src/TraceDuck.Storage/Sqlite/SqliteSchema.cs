@@ -169,14 +169,34 @@ internal static class SqliteSchema
 
     /// <summary>
     /// 索引语句。日文件封存时执行，之后不再写入，索引收益稳定。
+    /// <para>
+    /// <c>ix_logs_trace</c> 与 <c>ix_spans_trace</c> 是 <b>partial index</b>：
+    /// 日志里只有带链路的那部分行有 <c>trace_id</c>，其余为 NULL。
+    /// 对 NULL 行建索引既占页又没有查询价值（查询条件永远是 <c>trace_id = ?</c>），
+    /// 实测可省约 3% 的日文件体积，且不影响任何现有查询的索引可用性。
+    /// </para>
     /// </summary>
     public static string CreateIndexesSql() => $"""
         CREATE INDEX IF NOT EXISTS ix_logs_ts      ON {LogTable}(ts_us);
-        CREATE INDEX IF NOT EXISTS ix_logs_trace   ON {LogTable}(trace_id);
-        CREATE INDEX IF NOT EXISTS ix_spans_trace  ON {SpanTable}(trace_id);
+        CREATE INDEX IF NOT EXISTS ix_logs_trace   ON {LogTable}(trace_id) WHERE trace_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS ix_spans_trace  ON {SpanTable}(trace_id) WHERE trace_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS ix_spans_start  ON {SpanTable}(start_us);
         CREATE INDEX IF NOT EXISTS ix_traces_start ON {TracesTable}(start_us);
         """;
+
+    /// <summary>
+    /// 日文件的页大小（字节）。<b>只在建库时生效</b>，必须是 512 到 65536 之间 2 的幂。
+    /// <para>
+    /// 16 KB 相比默认 4 KB：B-tree 更浅、一次 I/O 取到更多行，
+    /// 实测 300 万条日志的写入快约 25%，体积再省 3%（见 <c>spikes/SqliteSpaceProbe</c>）。
+    /// </para>
+    /// </summary>
+    public const int PageSize = 16_384;
+
+    /// <summary>
+    /// 建库前的 PRAGMA。必须在 <c>CREATE TABLE</c> 之前执行，否则页大小沿用默认值。
+    /// </summary>
+    public static string PageSizePragma => $"PRAGMA page_size={PageSize}";
 
     /// <summary>索引是否已建（封存过的日期应返回 <see langword="true"/>）。</summary>
     public const string IndexProbeSql = "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_logs_ts'";

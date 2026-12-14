@@ -108,6 +108,40 @@ public sealed class SqliteStorageTests : IDisposable
         Assert.Equal(0, _store.OpenWriterCount);
     }
 
+    /// <summary>
+    /// 新建的日文件必须是 16 KB 页：这个 PRAGMA 只对空库生效，写错了会被静默忽略。
+    /// </summary>
+    [Fact]
+    public async Task DayFile_Uses16KiloBytePages()
+    {
+        var day = new DateOnly(2026, 12, 13);
+
+        await _writer.WriteLogsAsync([Log(new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc), "x")], CancellationToken.None);
+
+        Assert.Equal(SqliteDayStore.PageSize, Scalar(day, "PRAGMA page_size"));
+    }
+
+    /// <summary>
+    /// trace 索引是 partial index：只对非空 trace_id 建条目。
+    /// 直接读 sqlite_master 的 DDL 确认，避免"看起来建了但其实还是全量索引"。
+    /// </summary>
+    [Fact]
+    public async Task TraceIndexes_ArePartial()
+    {
+        var day = new DateOnly(2026, 12, 13);
+
+        await _writer.WriteLogsAsync([Log(new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc), "x")], CancellationToken.None);
+        await _store.TryCloseAsync(day);
+
+        var logIndexSql = ScalarString(day, "SELECT sql FROM sqlite_master WHERE name = 'ix_logs_trace'");
+        var spanIndexSql = ScalarString(day, "SELECT sql FROM sqlite_master WHERE name = 'ix_spans_trace'");
+
+        Assert.NotNull(logIndexSql);
+        Assert.Contains("WHERE trace_id IS NOT NULL", logIndexSql, StringComparison.Ordinal);
+        Assert.NotNull(spanIndexSql);
+        Assert.Contains("WHERE trace_id IS NOT NULL", spanIndexSql, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TryDelete_MovesFileToTrash_AndRemovesRecord()
     {
