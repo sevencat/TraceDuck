@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -213,6 +213,7 @@ public sealed class MetadataEndpointsTests : IClassFixture<MetadataEndpointsTest
         {
             builder.UseSetting("TraceDuck:DataDir", _dataDir);
             builder.UseSetting("Logging:File:Enabled", "false");
+            builder.UseSetting("Retention:Enabled", "false");
             builder.UseSetting("Ingest:Http:RateLimitEnabled", "false");
             builder.UseSetting("Auth:AdminToken", AdminToken);
             builder.UseEnvironment("Development");

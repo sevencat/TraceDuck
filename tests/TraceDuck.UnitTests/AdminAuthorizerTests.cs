@@ -1,10 +1,10 @@
+using TraceDuck.Storage.Blite;
 using System.Net;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Http;
 using TraceDuck.Core.Security;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
-using TraceDuck.Storage.Meta;
 using TraceDuck.UnitTests.Support;
 
 namespace TraceDuck.UnitTests;
@@ -75,12 +75,12 @@ public sealed class OtlpResponseEncoderTests
 public sealed class AdminAuthorizerTests : IDisposable
 {
     private readonly string _root;
-    private readonly SqliteMetaStore _meta;
+    private readonly BliteMetaStore _meta;
 
     public AdminAuthorizerTests()
     {
         _root = Path.Combine(Path.GetTempPath(), "traceduck-admin", Guid.NewGuid().ToString("N"));
-        _meta = new SqliteMetaStore(Path.Combine(_root, "meta", "system.sqlite"));
+        _meta = new BliteMetaStore(Path.Combine(_root, "meta", "system.blite"));
     }
 
     [Fact]

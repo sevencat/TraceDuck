@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -351,6 +351,7 @@ public sealed class LogEndpointsTests : IClassFixture<LogEndpointsTests.Factory>
         {
             builder.UseSetting("TraceDuck:DataDir", _dataDir);
             builder.UseSetting("Logging:File:Enabled", "false");
+            builder.UseSetting("Retention:Enabled", "false");
             builder.UseSetting("Ingest:Http:RateLimitEnabled", "false");
             // 配了令牌才能测出 401/403；否则 loopback 会被放行
             builder.UseSetting("Auth:AdminToken", AdminToken);

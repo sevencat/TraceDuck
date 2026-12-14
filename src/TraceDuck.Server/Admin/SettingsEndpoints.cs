@@ -11,7 +11,7 @@ namespace TraceDuck.Server.Admin;
 /// <summary>
 /// 系统设置与存储管理。设计文档 §9.8、§9.9。
 /// <para>
-/// 设置项存在 <c>meta/system.duckdb</c> 的 <c>app_settings</c> 表里，因此改完重启仍然生效。
+/// 设置项存在 <c>meta/system.blite</c> 的 <c>app_settings</c> 集合里，因此改完重启仍然生效。
 /// 返回的 `retentionDays` 等值优先读数据库，缺失时回落到配置文件/默认值。
 /// </para>
 /// </summary>
@@ -37,7 +37,7 @@ public static class SettingsEndpoints
             return Results.Ok(BuildSettings(deps));
         });
 
-        endpoints.MapPut("/api/settings", (HttpContext context, UpdateSettingsRequest request, AdminDependencies deps) =>
+        endpoints.MapPut("/api/settings", async (HttpContext context, UpdateSettingsRequest request, AdminDependencies deps) =>
         {
             var failure = deps.Authorizer.Authorize(context, out _);
             if (failure is not null)
@@ -101,6 +101,32 @@ public static class SettingsEndpoints
                 request.MaxDiskBytes,
                 request.LateWindowDays,
                 request.KeywordMaxHours);
+
+            // 保留天数变更后立即触发一次清理（设计文档 §5.7.1）
+            if (retention is not null)
+            {
+                try
+                {
+                    var result = await deps.Retention
+                        .RunAsync(retention.Value, context.RequestAborted)
+                        .ConfigureAwait(false);
+
+                    if (result.DeletedDays.Count > 0)
+                    {
+                        deps.Logger.LogInformation(
+                            "设置变更触发保留清理：删除过期日文件 {DeletedDays} 个。",
+                            result.DeletedDays.Count);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 客户端断开不影响已经保存的设置
+                }
+                catch (Exception ex)
+                {
+                    deps.Logger.LogWarning(ex, "设置变更后执行保留清理失败，将在下一轮重试。");
+                }
+            }
 
             return Results.Ok(BuildSettings(deps));
         });

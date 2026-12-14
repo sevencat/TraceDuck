@@ -4,7 +4,6 @@ using TraceDuck.Ingest.Otlp;
 using TraceDuck.Ingest.Pipeline;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Blite;
-using TraceDuck.Storage.Meta;
 using TraceDuck.UnitTests.Support;
 
 namespace TraceDuck.UnitTests;
@@ -19,7 +18,7 @@ public sealed class EndToEndIngestTests : IDisposable
 
     private readonly string _root;
     private readonly StoragePaths _paths;
-    private readonly SqliteMetaStore _meta;
+    private readonly BliteMetaStore _meta;
     private readonly BliteDayStore _store;
     private readonly BliteTelemetryWriter _writer;
     private readonly IngestionPipeline _pipeline;
@@ -29,7 +28,7 @@ public sealed class EndToEndIngestTests : IDisposable
         _root = Path.Combine(Path.GetTempPath(), "traceduck-e2e", Guid.NewGuid().ToString("N"));
         _paths = new StoragePaths(_root);
         _paths.EnsureCreated();
-        _meta = new SqliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.sqlite"));
+        _meta = new BliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.blite"));
         _store = new BliteDayStore(_paths, _meta);
         _writer = new BliteTelemetryWriter(_store, _meta);
 

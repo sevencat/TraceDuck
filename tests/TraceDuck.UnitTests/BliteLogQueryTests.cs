@@ -6,7 +6,6 @@ using TraceDuck.Query;
 using TraceDuck.Query.Blite;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Blite;
-using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
@@ -22,7 +21,7 @@ public sealed class BliteLogQueryTests : IDisposable
 
     private readonly string _root;
     private readonly StoragePaths _paths;
-    private readonly SqliteMetaStore _meta;
+    private readonly BliteMetaStore _meta;
     private readonly BliteDayStore _store;
     private readonly BliteTelemetryWriter _writer;
     private readonly BliteLogQueryStore _service;
@@ -33,7 +32,7 @@ public sealed class BliteLogQueryTests : IDisposable
         _paths = new StoragePaths(_root);
         _paths.EnsureCreated();
 
-        _meta = new SqliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.sqlite"));
+        _meta = new BliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.blite"));
         _store = new BliteDayStore(_paths, _meta);
         _writer = new BliteTelemetryWriter(_store, _meta);
         _service = new BliteLogQueryStore(_store, new QueryLimits());

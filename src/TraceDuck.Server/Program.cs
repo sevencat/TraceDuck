@@ -107,6 +107,12 @@ public sealed class Program
         builder.Services.AddSingleton<QueryMetrics>();
         builder.Services.AddSingleton(sp => new QueryGate(20, sp.GetRequiredService<QueryMetrics>()));
         builder.Services.AddSingleton<IngestionPipeline>();
+        builder.Services.AddSingleton(sp => new RetentionService(
+            storage.Meta,
+            storage.Catalog,
+            storage.Paths,
+            sp.GetService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<RetentionService>>()));
         builder.Services.AddSingleton<ApiKeyAuthenticator>();
         builder.Services.AddSingleton(authOptions);
         builder.Services.AddSingleton(sp => new AuthAttemptLimiter(authOptions, sp.GetService<TimeProvider>()));
@@ -132,7 +138,8 @@ public sealed class Program
             storage.Paths.Root,
             storage.GetFreeDiskBytes,
             GetVersion(),
-            sp.GetRequiredService<ILogger<AdminDependencies>>()));
+            sp.GetRequiredService<ILogger<AdminDependencies>>(),
+            sp.GetRequiredService<RetentionService>()));
         builder.Services.AddSingleton(sp => new QueryDependencies(
             storage.Logs,
             queryLimits,
@@ -222,6 +229,44 @@ public sealed class Program
                 // 正常退出
             }
         });
+
+        // 保留清理：启动后立即执行一次，之后每小时一次（设计文档 §5.7.1）
+        var retentionEnabled = builder.Configuration.GetValue("Retention:Enabled", true);
+        var retentionService = app.Services.GetRequiredService<RetentionService>();
+        var retentionTask = Task.CompletedTask;
+
+        if (retentionEnabled)
+        {
+            retentionTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await retentionService
+                        .RunAsync(CurrentRetentionDays(), app.Lifetime.ApplicationStopping)
+                        .ConfigureAwait(false);
+
+                    using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+
+                    while (await timer.WaitForNextTickAsync(app.Lifetime.ApplicationStopping).ConfigureAwait(false))
+                    {
+                        await retentionService
+                            .RunAsync(CurrentRetentionDays(), app.Lifetime.ApplicationStopping)
+                            .ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 正常退出
+                }
+                catch (Exception ex)
+                {
+                    app.Logger.LogWarning(ex, "保留清理任务异常退出。");
+                }
+
+                int CurrentRetentionDays() =>
+                    storage.Meta.GetSettingInt("retention_days", storage.Options.RetentionDays);
+            });
+        }
 
         // ---------- 基础探针 ----------
 
@@ -314,6 +359,15 @@ public sealed class Program
             catch (Exception)
             {
                 // 后台重放任务的退出不影响关闭
+            }
+
+            try
+            {
+                await retentionTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception)
+            {
+                // 后台保留清理任务的退出不影响关闭
             }
 
             await pipeline.DisposeAsync();

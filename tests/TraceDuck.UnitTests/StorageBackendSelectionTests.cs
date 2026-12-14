@@ -6,7 +6,6 @@ using TraceDuck.Query.Blite;
 using TraceDuck.Server.Storage;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Blite;
-using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
@@ -58,7 +57,7 @@ public sealed class StorageBackendSelectionTests : IDisposable
         Assert.Equal("blite", runtime.BackendName);
 
         // 元数据库沿用 SQLite（与遥测存储解耦）
-        Assert.IsType<SqliteMetaStore>(runtime.Meta);
+        Assert.IsType<BliteMetaStore>(runtime.Meta);
         Assert.IsType<BliteDayStore>(runtime.Catalog);
         Assert.IsType<BliteTelemetryWriter>(runtime.Writer);
         Assert.IsType<BliteLogQueryStore>(runtime.Logs);

@@ -1,10 +1,10 @@
-﻿using System.Text;
+using TraceDuck.Storage.Blite;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Storage;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
-using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
@@ -12,13 +12,13 @@ namespace TraceDuck.UnitTests;
 public sealed class ApiKeyAuthenticationTests : IDisposable
 {
     private readonly string _root;
-    private readonly SqliteMetaStore _meta;
+    private readonly BliteMetaStore _meta;
     private readonly ApiKeyAuthenticator _authenticator;
 
     public ApiKeyAuthenticationTests()
     {
         _root = Path.Combine(Path.GetTempPath(), "traceduck-auth", Guid.NewGuid().ToString("N"));
-        _meta = new SqliteMetaStore(Path.Combine(_root, "meta", "system.sqlite"));
+        _meta = new BliteMetaStore(Path.Combine(_root, "meta", "system.blite"));
         _authenticator = new ApiKeyAuthenticator(_meta);
     }
 

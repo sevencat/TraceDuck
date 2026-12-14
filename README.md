@@ -90,14 +90,15 @@ set TraceDuck__Backend=blite
 | --- | --- | --- |
 | `DataDir` | 空 → `<exe目录>/data` | 数据根目录。空/相对路径按 **exe 所在目录**解析，绝对路径原样使用。必须可写；不要放网络盘 |
 | `Backend` | `blite` | 当前只支持 `blite`。其他值启动失败并列出可选值。**切换/更换后端不会迁移旧数据**，需先清空或备份 `data/meta` 与 `data/telemetry` |
-| `RetentionDays` | `7` | 保留天数（1~365），按 UTC 天整文件删除 |
+| `RetentionDays` | `7` | 保留天数（1~365），按 UTC 天整文件删除；服务启动时、每小时、保存设置后自动清理过期日文件（移入 `trash/`，`trash/` 中超过 7 天的文件再被删除） |
+| `Retention:Enabled` | `true` | 是否启用自动保留清理（启动时 + 每小时 + 保存设置后）；默认开启 |
 | `MaxDiskBytes` | `0` | 磁盘上限，`0` 表示不限；超限按最旧已关闭文件优先清理 |
 | `LateWindowDays` | `3` | 晚到数据可写回的历史天数，必须 ≤ `RetentionDays` |
 
 **`blite` 后端**
 
-用文档型 BSON 引擎 BLite（5.4.0）：一天一个 `data_yyyyMMdd.blite`，内含 `logs` / `spans` / `traces`
-三个集合；元数据库为 `meta/system.sqlite`（与遥测数据解耦，体量很小）。
+用文档型 BSON 引擎 BLite（5.4.0）：遥测数据一天一个 `data_yyyyMMdd.blite`，内含 `logs` / `spans` / `traces`
+三个集合；元数据库为 `meta/system.blite`（同一个 BLite 引擎，与遥测数据分文件存放）。
 
 历史性能实测（与已移除的 DuckDB / SQLite 后端对比）：BLite 写入约 27k 行/s、关键词约 194 ms、
 直方图约 264 ms、facets 约 506 ms、单日 300 万条日志磁盘约 5.5 GB。

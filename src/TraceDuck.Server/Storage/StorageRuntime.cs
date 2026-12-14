@@ -5,7 +5,6 @@ using TraceDuck.Core.Storage;
 using TraceDuck.Query.Blite;
 using TraceDuck.Storage;
 using TraceDuck.Storage.Blite;
-using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.Server.Storage;
 
@@ -21,7 +20,7 @@ public sealed class StorageRuntime : IDisposable
 {
     private readonly ITelemetrySink _writer;
     private readonly ServerLock _lock;
-    private readonly SqliteMetaStore _metaStore;
+    private readonly BliteMetaStore _metaStore;
     private readonly BliteDayStore _bliteStore;
     private readonly Func<(bool Ready, string? Reason)> _readiness;
     private bool _disposed;
@@ -29,7 +28,7 @@ public sealed class StorageRuntime : IDisposable
     private StorageRuntime(
         StoragePaths paths,
         StorageOptions options,
-        SqliteMetaStore meta,
+        BliteMetaStore meta,
         BliteDayStore store,
         ITelemetrySink writer,
         ILogQueryStore logs,
@@ -84,8 +83,8 @@ public sealed class StorageRuntime : IDisposable
     public string BackendName => "blite";
 
     /// <summary>
-    /// 按配置打开存储。当前只支持 BLite：一天一个 <c>data_yyyyMMdd.blite</c>；
-    /// 元数据使用 <c>meta/system.sqlite</c>（与遥测数据解耦，体量很小）。
+    /// 按配置打开存储。当前只支持 BLite：遥测数据一天一个 <c>data_yyyyMMdd.blite</c>，
+    /// 元数据用 <c>meta/system.blite</c>（与遥测数据分文件，体量很小）。
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">配置非法（含未知后端）。</exception>
     /// <exception cref="IOException">数据目录不可写。</exception>
@@ -117,12 +116,12 @@ public sealed class StorageRuntime : IDisposable
 
         // 同一数据目录只能被一个实例打开
         var serverLock = ServerLock.Acquire(paths.LockFilePath);
-        SqliteMetaStore? meta = null;
+        BliteMetaStore? meta = null;
         BliteDayStore? store = null;
 
         try
         {
-            meta = new SqliteMetaStore(Path.Combine(paths.MetaDirectory, "system.sqlite"));
+            meta = new BliteMetaStore(Path.Combine(paths.MetaDirectory, BliteMetaStore.FileName));
             store = new BliteDayStore(paths, meta);
 
             // 历史日期封存：释放上下文并标记 closed

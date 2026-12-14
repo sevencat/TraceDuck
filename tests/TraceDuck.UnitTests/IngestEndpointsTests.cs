@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -361,6 +361,7 @@ public sealed class IngestEndpointsTests : IClassFixture<IngestEndpointsTests.Fa
         {
             builder.UseSetting("TraceDuck:DataDir", _dataDir);
             builder.UseSetting("Logging:File:Enabled", "false");
+            builder.UseSetting("Retention:Enabled", "false");
             builder.UseSetting("Ingest:Http:RateLimitEnabled", "false");
             builder.UseSetting("Ingest:Http:MaxBodyBytes", (4 * 1024).ToString());
             builder.UseSetting("Ingest:Http:MaxDecompressedBytes", (64 * 1024).ToString());

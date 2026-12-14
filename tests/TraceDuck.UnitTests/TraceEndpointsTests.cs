@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -289,6 +289,7 @@ public sealed class TraceEndpointsTests : IClassFixture<TraceEndpointsTests.Fact
         {
             builder.UseSetting("TraceDuck:DataDir", _dataDir);
             builder.UseSetting("Logging:File:Enabled", "false");
+            builder.UseSetting("Retention:Enabled", "false");
             builder.UseSetting("Ingest:Http:RateLimitEnabled", "false");
             builder.UseSetting("Auth:AdminToken", AdminToken);
             builder.UseEnvironment("Development");

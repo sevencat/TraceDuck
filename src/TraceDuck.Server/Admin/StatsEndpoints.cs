@@ -19,6 +19,7 @@ namespace TraceDuck.Server.Admin;
 /// <param name="FreeDiskBytes">剩余磁盘空间读取器。</param>
 /// <param name="Version">程序版本。</param>
 /// <param name="Logger">日志。</param>
+/// <param name="Retention">保留策略清理（设置变更后立即触发一次）。</param>
 public sealed record AdminDependencies(
     IMetaStore Meta,
     AdminAuthorizer Authorizer,
@@ -29,7 +30,8 @@ public sealed record AdminDependencies(
     string DataDirectory,
     Func<long?> FreeDiskBytes,
     string Version,
-    ILogger<AdminDependencies> Logger)
+    ILogger<AdminDependencies> Logger,
+    RetentionService Retention)
 {
     /// <summary>剩余磁盘空间（字节）。</summary>
     public long? GetFreeDiskBytes() => FreeDiskBytes();

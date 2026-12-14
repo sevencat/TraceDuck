@@ -136,6 +136,7 @@ public sealed class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Factor
         {
             builder.UseSetting("TraceDuck:DataDir", _dataDir);
             builder.UseSetting("Logging:File:Enabled", "false");
+            builder.UseSetting("Retention:Enabled", "false");
             builder.UseSetting("Ingest:Http:RateLimitEnabled", "false");
             builder.UseSetting("Auth:AdminToken", AdminToken);
             builder.UseSetting("Auth:MaxFailedAttemptsPerMinute", "3");
