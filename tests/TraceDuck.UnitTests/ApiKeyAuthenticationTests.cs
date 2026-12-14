@@ -1,10 +1,10 @@
-using System.Text;
+﻿using System.Text;
 using Microsoft.AspNetCore.Http;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Storage;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
-using TraceDuck.Storage;
+using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
@@ -12,14 +12,14 @@ namespace TraceDuck.UnitTests;
 public sealed class ApiKeyAuthenticationTests : IDisposable
 {
     private readonly string _root;
-    private readonly StorageEnvironment _environment;
+    private readonly SqliteMetaStore _meta;
     private readonly ApiKeyAuthenticator _authenticator;
 
     public ApiKeyAuthenticationTests()
     {
         _root = Path.Combine(Path.GetTempPath(), "traceduck-auth", Guid.NewGuid().ToString("N"));
-        _environment = StorageEnvironment.Open(new StorageOptions { DataDir = _root }, AppContext.BaseDirectory);
-        _authenticator = new ApiKeyAuthenticator(_environment.Meta);
+        _meta = new SqliteMetaStore(Path.Combine(_root, "meta", "system.sqlite"));
+        _authenticator = new ApiKeyAuthenticator(_meta);
     }
 
     [Fact]
@@ -27,7 +27,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
     {
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new ApiKeyRecord
+        _meta.UpsertApiKey(new ApiKeyRecord
         {
             KeyId = "k_test0001",
             Name = "prod-otel",
@@ -37,7 +37,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
             CreatedAt = DateTime.UtcNow,
         });
 
-        var listed = Assert.Single(_environment.Meta.ListApiKeys());
+        var listed = Assert.Single(_meta.ListApiKeys());
 
         Assert.Equal("k_test0001", listed.KeyId);
         Assert.Equal(generated.Prefix, listed.Prefix);
@@ -114,7 +114,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
     public void Authenticate_RejectsInactiveKey()
     {
         var (plaintext, _) = CreateKey("k_inactive", ApiKeyScope.Ingest);
-        _environment.Meta.SetApiKeyActive("k_inactive", false);
+        _meta.SetApiKeyActive("k_inactive", false);
         _authenticator.InvalidateCache();
 
         var result = _authenticator.Authenticate(Request(("X-Api-Key", plaintext)));
@@ -137,7 +137,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
 
         _authenticator.Authenticate(Request(("X-Api-Key", plaintext)));
 
-        var record = _environment.Meta.GetApiKey("k_touch");
+        var record = _meta.GetApiKey("k_touch");
         Assert.NotNull(record);
         Assert.NotNull(record!.LastUsedAt);
     }
@@ -149,7 +149,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
 
         Assert.True(_authenticator.Authenticate(Request(("X-Api-Key", plaintext))).IsAuthenticated);
 
-        _environment.Meta.DeleteApiKey("k_delete");
+        _meta.DeleteApiKey("k_delete");
         _authenticator.InvalidateCache();
 
         Assert.False(_authenticator.Authenticate(Request(("X-Api-Key", plaintext))).IsAuthenticated);
@@ -165,7 +165,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
 
     public void Dispose()
     {
-        _environment.Dispose();
+        _meta.Dispose();
 
         try
         {
@@ -184,7 +184,7 @@ public sealed class ApiKeyAuthenticationTests : IDisposable
     {
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new ApiKeyRecord
+        _meta.UpsertApiKey(new ApiKeyRecord
         {
             KeyId = keyId,
             Name = keyId,

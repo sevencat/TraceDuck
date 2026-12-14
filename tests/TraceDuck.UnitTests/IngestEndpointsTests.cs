@@ -2,6 +2,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using BLite.Core.Query;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,7 @@ using TraceDuck.Core.Telemetry;
 using TraceDuck.Ingest.Pipeline;
 using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
+using TraceDuck.Storage.Blite;
 using TraceDuck.UnitTests.Support;
 
 namespace TraceDuck.UnitTests;
@@ -403,27 +405,45 @@ public sealed class IngestEndpointsTests : IClassFixture<IngestEndpointsTests.Fa
 
         public long CountRows(DateOnly day, string table)
         {
-            var environment = Services.GetRequiredService<StorageEnvironment>();
-            var handle = environment.DayFiles.TryOpenForReadAsync(day).GetAwaiter().GetResult();
+            var store = (BliteDayStore)Services.GetRequiredService<IStorageCatalog>();
+            var lease = store.TryOpenForReadAsync(day).GetAwaiter().GetResult();
 
-            if (handle is null)
+            if (lease is null)
             {
                 return 0;
             }
 
-            var connection = handle.Acquire();
+            using (lease)
+            {
+                var db = lease.Db;
 
-            try
-            {
-                using var command = connection.CreateCommand();
-                command.CommandText = $"SELECT count(*) FROM {table}";
-                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
-            }
-            finally
-            {
-                handle.Release(connection);
+                if (table == "traces")
+                {
+                    return db.Traces.AsQueryable().ToListAsync().GetAwaiter().GetResult().Count;
+                }
+
+                // "logs_HHmm" / "spans_HHmm"：统计该 15 分钟分区内的文档数
+                var isLogs = table.StartsWith("logs_", StringComparison.Ordinal);
+                var suffix = table[^4..];
+                var hour = int.Parse(suffix[..2], System.Globalization.CultureInfo.InvariantCulture);
+                var minute = int.Parse(suffix[2..], System.Globalization.CultureInfo.InvariantCulture);
+                var start = new DateTime(day.Year, day.Month, day.Day, hour, minute, 0, DateTimeKind.Utc);
+                var startUs = ToMicros(start);
+                var endUs = ToMicros(start.AddMinutes(15));
+
+                if (isLogs)
+                {
+                    var logs = db.Logs.AsQueryable().ToListAsync().GetAwaiter().GetResult();
+                    return logs.Count(l => l.TsUs >= startUs && l.TsUs < endUs);
+                }
+
+                var spans = db.Spans.AsQueryable().ToListAsync().GetAwaiter().GetResult();
+                return spans.Count(s => s.StartUs >= startUs && s.StartUs < endUs);
             }
         }
+
+        private static long ToMicros(DateTime value) =>
+            (value - DateTime.UnixEpoch).Ticks / 10;
 
         public long CountLogs(DateOnly day, string table) => CountRows(day, table);
 

@@ -10,7 +10,6 @@ using TraceDuck.Core.Telemetry;
 using TraceDuck.Core.Ingest;
 using TraceDuck.Core.Storage;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Writers;
 
 namespace TraceDuck.UnitTests;
 

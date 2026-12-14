@@ -180,20 +180,11 @@ public static class SettingsEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            try
-            {
-                var deleted = await deps.DayFiles.TryDeleteAsync(parsed, context.RequestAborted);
+            var deleted = await deps.DayFiles.TryDeleteAsync(parsed, context.RequestAborted);
 
-                if (!deleted)
-                {
-                    return Results.NotFound(new { error = "not-found" });
-                }
-            }
-            catch (DayFileBusyException ex)
+            if (!deleted)
             {
-                return Results.Json(
-                    new { error = "conflict", detail = ex.Message },
-                    statusCode: StatusCodes.Status409Conflict);
+                return Results.NotFound(new { error = "not-found" });
             }
 
             deps.Logger.LogWarning("已手动删除日文件 {Day}（{Size} 字节）", day, record.SizeBytes);

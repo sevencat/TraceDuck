@@ -2,11 +2,10 @@ using TraceDuck.Core.Configuration;
 using TraceDuck.Core.Ingest;
 using TraceDuck.Core.Query;
 using TraceDuck.Core.Storage;
-using TraceDuck.Query;
-using TraceDuck.Query.Sqlite;
+using TraceDuck.Query.Blite;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Sqlite;
-using TraceDuck.Storage.Writers;
+using TraceDuck.Storage.Blite;
+using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.Server.Storage;
 
@@ -14,55 +13,48 @@ namespace TraceDuck.Server.Storage;
 /// 存储后端的组合根：按 <see cref="StorageOptions.Backend"/> 装配整套实现（元数据、目录、写入器、
 /// 三类查询）。设计文档 §5.10。
 /// <para>
-/// 上层（端点、管线）只看到接口，因此切换后端不需要改业务代码；
+/// 上层（端点、管线）只看到接口，因此切换或调整存储实现不需要改业务代码；
 /// 差异全部集中在这里，启动日志会打印实际使用的后端。
 /// </para>
 /// </summary>
 public sealed class StorageRuntime : IDisposable
 {
     private readonly ITelemetrySink _writer;
-    private readonly StorageEnvironment? _duck;
-    private readonly ServerLock? _lock;
-    private readonly SqliteMetaStore? _sqliteMeta;
-    private readonly SqliteDayStore? _sqliteStore;
+    private readonly ServerLock _lock;
+    private readonly SqliteMetaStore _metaStore;
+    private readonly BliteDayStore _bliteStore;
     private readonly Func<(bool Ready, string? Reason)> _readiness;
     private bool _disposed;
 
     private StorageRuntime(
-        StorageBackendKind backend,
         StoragePaths paths,
         StorageOptions options,
-        IMetaStore meta,
-        IStorageCatalog catalog,
+        SqliteMetaStore meta,
+        BliteDayStore store,
         ITelemetrySink writer,
         ILogQueryStore logs,
         ITraceQueryStore traces,
         IMetadataQueryStore metadata,
         Func<(bool Ready, string? Reason)> readiness,
-        StorageEnvironment? duck = null,
-        ServerLock? serverLock = null,
-        SqliteMetaStore? sqliteMeta = null,
-        SqliteDayStore? sqliteStore = null)
+        ServerLock serverLock)
     {
-        Backend = backend;
         Paths = paths;
         Options = options;
         Meta = meta;
-        Catalog = catalog;
+        Catalog = store;
         Writer = writer;
         Logs = logs;
         Traces = traces;
         Metadata = metadata;
         _readiness = readiness;
-        _duck = duck;
-        _lock = serverLock;
-        _sqliteMeta = sqliteMeta;
-        _sqliteStore = sqliteStore;
+        _metaStore = meta;
+        _bliteStore = store;
         _writer = writer;
+        _lock = serverLock;
     }
 
     /// <summary>实际使用的后端。</summary>
-    public StorageBackendKind Backend { get; }
+    public StorageBackendKind Backend => StorageBackendKind.Blite;
 
     /// <summary>目录布局。</summary>
     public StoragePaths Paths { get; }
@@ -89,19 +81,11 @@ public sealed class StorageRuntime : IDisposable
     public IMetadataQueryStore Metadata { get; }
 
     /// <summary>后端名（小写），用于日志与统计页。</summary>
-    public string BackendName => Backend == StorageBackendKind.Sqlite ? "sqlite" : "duckdb";
+    public string BackendName => "blite";
 
     /// <summary>
-    /// DuckDB 后端的具体环境；SQLite 后端为 <see langword="null"/>。
-    /// <para>
-    /// 只给需要直接拿 <c>DayFileHandle</c> 的诊断/测试使用，业务代码不应依赖它。
-    /// </para>
-    /// </summary>
-    public StorageEnvironment? DuckDbEnvironment => _duck;
-
-    /// <summary>
-    /// 按配置打开存储。DuckDB 走 <see cref="StorageEnvironment"/>；SQLite 复用同一套目录、
-    /// 实例锁与元数据语义，只是换了实现。
+    /// 按配置打开存储。当前只支持 BLite：一天一个 <c>data_yyyyMMdd.blite</c>；
+    /// 元数据使用 <c>meta/system.sqlite</c>（与遥测数据解耦，体量很小）。
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">配置非法（含未知后端）。</exception>
     /// <exception cref="IOException">数据目录不可写。</exception>
@@ -119,38 +103,6 @@ public sealed class StorageRuntime : IDisposable
         // 未知后端在 Validate 里就抛，启动失败并列出可选值
         options.Validate();
 
-        var backend = options.ResolveBackend()!.Value;
-
-        return backend == StorageBackendKind.Sqlite
-            ? await OpenSqliteAsync(options, limits, baseDirectory, cancellationToken).ConfigureAwait(false)
-            : OpenDuckDb(options, limits, baseDirectory);
-    }
-
-    private static StorageRuntime OpenDuckDb(StorageOptions options, QueryLimits limits, string baseDirectory)
-    {
-        var environment = StorageEnvironment.Open(options, baseDirectory);
-        var router = new QueryRouter(environment.DayFiles);
-
-        return new StorageRuntime(
-            StorageBackendKind.DuckDb,
-            environment.Paths,
-            environment.Options,
-            environment.Meta,
-            environment.DayFiles,
-            new TelemetryWriter(environment.DayFiles, environment.Meta),
-            new LogQueryService(router, limits),
-            new TraceQueryService(router, limits),
-            new MetadataQueryService(router),
-            environment.CheckReadiness,
-            duck: environment);
-    }
-
-    private static async Task<StorageRuntime> OpenSqliteAsync(
-        StorageOptions options,
-        QueryLimits limits,
-        string baseDirectory,
-        CancellationToken cancellationToken)
-    {
         var root = DataDirectoryResolver.Resolve(options.DataDir, baseDirectory);
         options.DataDir = root;
 
@@ -163,18 +115,17 @@ public sealed class StorageRuntime : IDisposable
                 $"数据目录不可写：{root}。请把 DataDir 配置到有写入权限的位置（例如应用安装目录之外）。");
         }
 
-        // 与 DuckDB 后端共用同一把实例锁：同一个数据目录不能同时被两种后端打开
+        // 同一数据目录只能被一个实例打开
         var serverLock = ServerLock.Acquire(paths.LockFilePath);
         SqliteMetaStore? meta = null;
-        SqliteDayStore? store = null;
+        BliteDayStore? store = null;
 
         try
         {
             meta = new SqliteMetaStore(Path.Combine(paths.MetaDirectory, "system.sqlite"));
-            store = new SqliteDayStore(paths, meta);
+            store = new BliteDayStore(paths, meta);
 
-            // 历史日期封存：建索引并释放写入连接。
-            // SQLite 的索引在导入后才建，否则旧日期永远缺索引（查询会退化成全表扫描）。
+            // 历史日期封存：释放上下文并标记 closed
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
             foreach (var day in store.ListDays())
@@ -188,15 +139,14 @@ public sealed class StorageRuntime : IDisposable
             var readinessMeta = meta;
 
             return new StorageRuntime(
-                StorageBackendKind.Sqlite,
                 paths,
                 options,
                 meta,
                 store,
-                new SqliteTelemetryWriter(store, meta),
-                new SqliteLogQueryStore(store, limits),
-                new SqliteTraceQueryStore(store, limits),
-                new SqliteMetadataQueryStore(store),
+                new BliteTelemetryWriter(store, meta),
+                new BliteLogQueryStore(store, limits),
+                new BliteTraceQueryStore(store, limits),
+                new BliteMetadataQueryStore(store),
                 () =>
                 {
                     try
@@ -210,9 +160,7 @@ public sealed class StorageRuntime : IDisposable
 
                     return paths.IsWritable() ? (true, null) : (false, $"数据目录不可写：{paths.Root}");
                 },
-                serverLock: serverLock,
-                sqliteMeta: meta,
-                sqliteStore: store);
+                serverLock);
         }
         catch
         {
@@ -262,11 +210,8 @@ public sealed class StorageRuntime : IDisposable
             disposableWriter.Dispose();
         }
 
-        _sqliteStore?.Dispose();
-        _sqliteMeta?.Dispose();
-
-        // DuckDB 的 StorageEnvironment 自己会释放 DayFiles / Meta / Lock
-        _duck?.Dispose();
-        _lock?.Dispose();
+        _bliteStore.Dispose();
+        _metaStore.Dispose();
+        _lock.Dispose();
     }
 }

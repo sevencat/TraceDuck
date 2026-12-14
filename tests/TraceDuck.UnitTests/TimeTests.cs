@@ -17,23 +17,10 @@ public sealed class PartitionsTests
     }
 
     [Fact]
-    public void TableNames_UsePartitionStart()
+    public void PartitionStart_IsRoundedDown_ToBucket()
     {
-        Assert.Equal("logs_0000", Partitions.LogTable(Utc(0, 3, 7)));
-        Assert.Equal("logs_1030", Partitions.LogTable(Utc(10, 44, 59)));
-        Assert.Equal("spans_2345", Partitions.SpanTable(Utc(23, 59, 59)));
-    }
-
-    [Fact]
-    public void PartitionSuffixes_CoverWholeDay()
-    {
-        var suffixes = DayFileLayout.PartitionSuffixes().ToArray();
-
-        Assert.Equal(96, suffixes.Length);
-        Assert.Equal(DayFileLayout.PartitionTables, suffixes.Length);
-        Assert.Equal("0000", suffixes[0]);
-        Assert.Equal("2345", suffixes[^1]);
-        Assert.Equal(suffixes.Length, suffixes.Distinct().Count());
+        Assert.Equal(Utc(10, 30, 0), Partitions.StartOfPartition(Utc(10, 44, 59)));
+        Assert.Equal(Utc(23, 45, 0), Partitions.StartOfPartition(Utc(23, 59, 59)));
     }
 
     [Fact]
@@ -53,14 +40,7 @@ public sealed class PartitionsTests
         var unspecified = new DateTime(2026, 12, 13, 10, 30, 0, DateTimeKind.Unspecified);
 
         Assert.Equal(DateTimeKind.Utc, Partitions.ToUtc(unspecified).Kind);
-        Assert.Equal("logs_1030", Partitions.LogTable(unspecified));
-    }
-
-    [Fact]
-    public void DayFileName_IsSortable()
-    {
-        Assert.Equal("data_20261213.duckdb", Partitions.DayFileName(new DateOnly(2026, 12, 13)));
-        Assert.Equal("data_20260103.duckdb", Partitions.DayFileName(new DateOnly(2026, 1, 3)));
+        Assert.Equal(42, Partitions.IndexOf(unspecified));
     }
 
     private static DateTime Utc(int hour, int minute, int second) =>

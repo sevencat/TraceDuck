@@ -6,7 +6,6 @@ using TraceDuck.Ingest.Pipeline;
 using TraceDuck.Core.Query;
 using TraceDuck.Core.Storage;
 using TraceDuck.Core.Telemetry;
-using TraceDuck.Query;
 using TraceDuck.Server.Admin;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
@@ -14,7 +13,6 @@ using TraceDuck.Server.Query;
 using TraceDuck.Server.Storage;
 using TraceDuck.Server.WebUi;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Writers;
 
 /// <summary>
 /// 服务入口：解析配置、装配存储与管线、注册端点并运行 Kestrel。
@@ -101,19 +99,6 @@ public sealed class Program
         builder.Services.AddSingleton(storage.Traces);
         builder.Services.AddSingleton(storage.Metadata);
         builder.Services.AddSingleton(GetVersion());
-
-        // DuckDB 后端额外注册具体类型：集成测试与诊断需要直接拿 DayFileHandle 读原始分区表、
-        // 以及直接调用具体写入器。SQLite 后端不注册（它没有日文件句柄这个概念）。
-        if (storage.DuckDbEnvironment is { } duckEnvironment)
-        {
-            builder.Services.AddSingleton(duckEnvironment);
-            builder.Services.AddSingleton(duckEnvironment.DayFiles);
-
-            if (storage.Writer is TelemetryWriter duckWriter)
-            {
-                builder.Services.AddSingleton(duckWriter);
-            }
-        }
 
         builder.Services.AddSingleton(ingestOptions);
         builder.Services.AddSingleton(httpOptions);

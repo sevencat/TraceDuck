@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using TraceDuck.Core.Ingest;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Core.Storage;
@@ -384,8 +385,7 @@ public sealed class LogEndpointsTests : IClassFixture<LogEndpointsTests.Factory>
 
             _seeded = true;
 
-            var environment = Services.GetRequiredService<StorageEnvironment>();
-            var writer = Services.GetRequiredService<Storage.Writers.TelemetryWriter>();
+            var writer = Services.GetRequiredService<ITelemetrySink>();
 
             var logs = new List<LogEntry>
             {
@@ -398,7 +398,6 @@ public sealed class LogEndpointsTests : IClassFixture<LogEndpointsTests.Factory>
             };
 
             writer.WriteLogsAsync(logs, CancellationToken.None).GetAwaiter().GetResult();
-            _ = environment;
         }
 
         private static LogEntry Log(

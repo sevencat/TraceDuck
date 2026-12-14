@@ -6,7 +6,6 @@ using TraceDuck.Core.Query;
 using TraceDuck.Core.Security;
 using TraceDuck.Core.Time;
 using TraceDuck.Query;
-using TraceDuck.Query.Sql;
 using TraceDuck.Server.Auth;
 
 namespace TraceDuck.Server.Query;
@@ -70,7 +69,7 @@ public static class LogEndpoints
                 foreach (var attribute in request.Attributes)
                 {
                     if (string.IsNullOrWhiteSpace(attribute.Key)
-                        || !LogSqlBuilder.AttributeKeyPattern().IsMatch(attribute.Key))
+                        || !AttributeKeys.IsValid(attribute.Key))
                     {
                         return BadRequest("invalid-attribute-key", $"属性键不合法：{attribute.Key}");
                     }

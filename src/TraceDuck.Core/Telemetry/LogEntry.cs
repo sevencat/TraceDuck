@@ -51,7 +51,4 @@ public sealed record LogEntry
 
     /// <summary>该条目所属的 UTC 日。</summary>
     public DateOnly Day => Partitions.DayOf(Timestamp);
-
-    /// <summary>该条目所属的分区表名，如 <c>logs_1030</c>。</summary>
-    public string PartitionTable => Partitions.LogTable(Timestamp);
 }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using TraceDuck.Core.Security;
 using TraceDuck.Server.Auth;
 using TraceDuck.Server.Ingest;
+using TraceDuck.Storage.Meta;
 using TraceDuck.UnitTests.Support;
 
 namespace TraceDuck.UnitTests;
@@ -74,14 +75,12 @@ public sealed class OtlpResponseEncoderTests
 public sealed class AdminAuthorizerTests : IDisposable
 {
     private readonly string _root;
-    private readonly Storage.StorageEnvironment _environment;
+    private readonly SqliteMetaStore _meta;
 
     public AdminAuthorizerTests()
     {
         _root = Path.Combine(Path.GetTempPath(), "traceduck-admin", Guid.NewGuid().ToString("N"));
-        _environment = Storage.StorageEnvironment.Open(
-            new Storage.StorageOptions { DataDir = _root },
-            AppContext.BaseDirectory);
+        _meta = new SqliteMetaStore(Path.Combine(_root, "meta", "system.sqlite"));
     }
 
     [Fact]
@@ -141,7 +140,7 @@ public sealed class AdminAuthorizerTests : IDisposable
         var authorizer = CreateAuthorizer(null);
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
+        _meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
         {
             KeyId = "k_admin",
             Name = "admin-key",
@@ -163,7 +162,7 @@ public sealed class AdminAuthorizerTests : IDisposable
         var authorizer = CreateAuthorizer(null);
         var generated = ApiKeyFormat.Generate();
 
-        _environment.Meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
+        _meta.UpsertApiKey(new Core.Storage.ApiKeyRecord
         {
             KeyId = "k_ingest",
             Name = "ingest-key",
@@ -180,7 +179,7 @@ public sealed class AdminAuthorizerTests : IDisposable
 
     public void Dispose()
     {
-        _environment.Dispose();
+        _meta.Dispose();
 
         try
         {
@@ -200,7 +199,7 @@ public sealed class AdminAuthorizerTests : IDisposable
         var options = new AuthOptions { AdminToken = token };
 
         return new AdminAuthorizer(
-            new ApiKeyAuthenticator(_environment.Meta),
+            new ApiKeyAuthenticator(_meta),
             options,
             new AuthAttemptLimiter(options, TimeProvider.System));
     }

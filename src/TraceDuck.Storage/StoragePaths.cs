@@ -40,14 +40,8 @@ public sealed class StoragePaths
     /// <summary>实例锁目录。</summary>
     public string LockDirectory => Path.Combine(Root, "locks");
 
-    /// <summary>系统元数据库文件。</summary>
-    public string MetaDatabasePath => Path.Combine(MetaDirectory, "system.duckdb");
-
     /// <summary>单实例锁文件。</summary>
     public string LockFilePath => Path.Combine(LockDirectory, "server.lock");
-
-    /// <summary>某一天的日文件路径。</summary>
-    public string DayFilePath(DateOnly day) => Path.Combine(TelemetryDirectory, Partitions.DayFileName(day));
 
     /// <summary>
     /// 创建全部子目录；已存在则忽略。
@@ -83,40 +77,6 @@ public sealed class StoragePaths
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return false;
-        }
-    }
-
-    /// <summary>已存在的日文件（按日期升序）。</summary>
-    public IEnumerable<DateOnly> EnumerateDayFiles()
-    {
-        if (!Directory.Exists(TelemetryDirectory))
-        {
-            yield break;
-        }
-
-        var days = new List<DateOnly>();
-
-        foreach (var file in Directory.EnumerateFiles(TelemetryDirectory, "data_*.duckdb"))
-        {
-            var name = Path.GetFileNameWithoutExtension(file);
-
-            if (name.Length == "data_yyyyMMdd".Length
-                && DateOnly.TryParseExact(
-                    name[5..],
-                    "yyyyMMdd",
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None,
-                    out var day))
-            {
-                days.Add(day);
-            }
-        }
-
-        days.Sort();
-
-        foreach (var day in days)
-        {
-            yield return day;
         }
     }
 }

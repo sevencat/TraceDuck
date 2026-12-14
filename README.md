@@ -1,9 +1,9 @@
 # TraceDuck
 
-单机日志与链路可观测平台：一个可执行文件，自带 Web UI，接收 OTLP，按天落盘，用 DuckDB 或 SQLite 存储。
+单机日志与链路可观测平台：一个可执行文件，自带 Web UI，接收 OTLP，按天落盘，用 BLite 文档引擎存储。
 
 - **接入**：OTLP/HTTP（Protobuf + JSON）、私有 JSON 批量接口，全部支持 gzip
-- **存储**：按 UTC 天分文件，`Storage:Backend` 可在 `duckdb` 与 `sqlite` 之间切换
+- **存储**：按 UTC 天分文件，当前后端为 BLite（`TraceDuck:Backend=blite`）；DuckDB 与 SQLite 后端已备份移除（备份见 `backup/20261214-duckdb-sqlite/`）
 - **界面**：日志检索（关键词 / 服务 / 级别 / 属性过滤 / 直方图 / facets）、链路瀑布图、设置页
 - **部署**：单个可执行文件 + 前端内嵌，无外部数据库、无 Node 运行时依赖
 
@@ -78,10 +78,10 @@ data/
 
 ```bash
 # 命令行（冒号分隔层级）
---TraceDuck:DataDir=D:\traceduck-data --TraceDuck:Backend=sqlite
+--TraceDuck:DataDir=D:\traceduck-data --TraceDuck:Backend=blite
 
 # 环境变量（双下划线代替冒号）
-set TraceDuck__Backend=sqlite
+set TraceDuck__Backend=blite
 ```
 
 ### `TraceDuck` — 存储与保留
@@ -89,28 +89,20 @@ set TraceDuck__Backend=sqlite
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `DataDir` | 空 → `<exe目录>/data` | 数据根目录。空/相对路径按 **exe 所在目录**解析，绝对路径原样使用。必须可写；不要放网络盘 |
-| `Backend` | `duckdb` | `duckdb` 或 `sqlite`。未知值启动失败并列出可选值。**切换后端不会迁移数据**，见下方说明 |
+| `Backend` | `blite` | 当前只支持 `blite`。其他值启动失败并列出可选值。**切换/更换后端不会迁移旧数据**，需先清空或备份 `data/meta` 与 `data/telemetry` |
 | `RetentionDays` | `7` | 保留天数（1~365），按 UTC 天整文件删除 |
 | `MaxDiskBytes` | `0` | 磁盘上限，`0` 表示不限；超限按最旧已关闭文件优先清理 |
-| `LateWindowDays` | `3` | 晚到数据可回写的历史天数，必须 ≤ `RetentionDays` |
-| `IdleSwitchSeconds` | `120` | 日文件从读写切回只读前的空闲秒数（仅 DuckDB） |
-| `DuckDbMemoryLimit` | `1GB` | DuckDB 内存上限（仅 DuckDB） |
-| `DuckDbThreads` | `0` | DuckDB 线程数，`0` 表示自动（仅 DuckDB） |
+| `LateWindowDays` | `3` | 晚到数据可写回的历史天数，必须 ≤ `RetentionDays` |
 
-**`duckdb` 与 `sqlite` 怎么选**
+**`blite` 后端**
 
-| | `duckdb` | `sqlite` |
-| --- | --- | --- |
-| 布局 | 一天一个库，库内 96 个 15 分钟分区 | 一天一个文件，日志/Span 各一张表 + 索引 |
-| 聚合查询 | 快（列存，毫秒级） | 慢一个量级（百毫秒级） |
-| 点查（最近 N 条 / 按 traceId） | 较慢 | 快（B-tree 索引） |
-| 磁盘 | 压缩，约占原始 1/4 | 基本不压缩，约为 DuckDB 的 5 倍 |
-| 适合 | 每天千万条以上 | 每天几百万条、单机自用 |
+用文档型 BSON 引擎 BLite（5.4.0）：一天一个 `data_yyyyMMdd.blite`，内含 `logs` / `spans` / `traces`
+三个集合；元数据库为 `meta/system.sqlite`（与遥测数据解耦，体量很小）。
 
-实测数据（300 万日志 + 50 万 Span 单日）见 `spikes/StorageCompare/report-3m.md`。
-
-> 两种后端的文件格式互不认识（`.duckdb` vs `.sqlite`）。换后端前必须清空或备份 `data/meta` 与 `data/telemetry`，
-> 否则会看到"有文件但查不到数据"。
+历史性能实测（与已移除的 DuckDB / SQLite 后端对比）：BLite 写入约 27k 行/s、关键词约 194 ms、
+直方图约 264 ms、facets 约 506 ms、单日 300 万条日志磁盘约 5.5 GB。
+它没有 SQL，查询在内存里过滤/排序，宽时间窗、大数据量时会明显变慢；数据量较大时请留意查询耗时。
+完整对比数据见 `spikes/StorageCompare/report-3m-blite.md`。
 
 ### `Ingest` — 接入管线
 
@@ -540,10 +532,7 @@ Key 没有 `ingest` 作用域。到设置页重建一个。
    以及界面时间范围是否覆盖了那个 UTC 日。
 
 **查询返回 504**
-超过 `Query:TimeoutSeconds`（默认 15 秒）。缩小范围、加过滤条件，或换 `duckdb` 后端。
-
-**切了 `Backend` 之后查不到数据**
-两种后端文件格式不同。清空 `data/meta` 与 `data/telemetry` 重新开始，或换回原后端。
+超过 `Query:TimeoutSeconds`（默认 15 秒）。缩小范围、加过滤条件；BLite 聚合查询较慢，宽时间窗尤其要注意。
 
 **界面是旧版**
 前端产物内嵌在程序集里。`cd web && npm run build` 后重新编译后端。
@@ -561,5 +550,6 @@ Key 没有 `ingest` 作用域。到设置页重建一个。
 
 - [`需求.md`](需求.md) — 完整设计文档：架构、数据模型、协议契约、性能目标、实施记录
 - [`examples/NLogExample`](examples/NLogExample) — NLog 接入的完整可运行示例
-- [`spikes/StorageCompare`](spikes/StorageCompare) — DuckDB 与 SQLite 的选型实测
+- [`spikes/StorageCompare`](spikes/StorageCompare) — 历史后端（DuckDB / SQLite / BLite）选型实测
 - [`spikes/M0Probe`](spikes/M0Probe) — DuckDB 关键假设验证程序
+- `backup/20261214-duckdb-sqlite/` — 已移除的 DuckDB / SQLite 后端源码与测试备份

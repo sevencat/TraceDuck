@@ -5,13 +5,13 @@ using TraceDuck.Core.Security;
 using TraceDuck.Core.Storage;
 using TraceDuck.Core.Time;
 
-namespace TraceDuck.Storage.Sqlite;
+namespace TraceDuck.Storage.Meta;
 
 /// <summary>
-/// SQLite 版元数据库 <c>meta/system.sqlite</c>：结构版本、设置、API Key、日文件注册表。
+/// 元数据库（<c>meta/system.sqlite</c>）：结构版本、设置、API Key、日文件注册表。
 /// 设计文档 §5.2、§5.10。
 /// <para>
-/// 与 <see cref="MetaDatabase"/> 同语义，只是换成 SQLite 方言；时间统一存 epoch 微秒的
+/// 元数据与遥测引擎解耦：BLite 后端沿用这个 SQLite 元数据库（体量很小）。时间统一存 epoch 微秒的
 /// <c>INTEGER</c>，日期存 <c>yyyy-MM-dd</c> 文本，避免依赖引擎的日期类型解析。
 /// </para>
 /// </summary>

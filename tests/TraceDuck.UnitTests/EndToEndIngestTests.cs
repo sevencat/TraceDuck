@@ -1,8 +1,10 @@
+using BLite.Core.Query;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Ingest.Otlp;
 using TraceDuck.Ingest.Pipeline;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Writers;
+using TraceDuck.Storage.Blite;
+using TraceDuck.Storage.Meta;
 using TraceDuck.UnitTests.Support;
 
 namespace TraceDuck.UnitTests;
@@ -13,17 +15,23 @@ namespace TraceDuck.UnitTests;
 public sealed class EndToEndIngestTests : IDisposable
 {
     private const long BaseNanos = 1_797_156_000_000_000_000; // 2026-12-13 10:00:00Z
+    private static readonly DateOnly Day = new(2026, 12, 13);
 
     private readonly string _root;
-    private readonly StorageEnvironment _environment;
-    private readonly TelemetryWriter _writer;
+    private readonly StoragePaths _paths;
+    private readonly SqliteMetaStore _meta;
+    private readonly BliteDayStore _store;
+    private readonly BliteTelemetryWriter _writer;
     private readonly IngestionPipeline _pipeline;
 
     public EndToEndIngestTests()
     {
         _root = Path.Combine(Path.GetTempPath(), "traceduck-e2e", Guid.NewGuid().ToString("N"));
-        _environment = StorageEnvironment.Open(new StorageOptions { DataDir = _root }, AppContext.BaseDirectory);
-        _writer = new TelemetryWriter(_environment.DayFiles, _environment.Meta);
+        _paths = new StoragePaths(_root);
+        _paths.EnsureCreated();
+        _meta = new SqliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.sqlite"));
+        _store = new BliteDayStore(_paths, _meta);
+        _writer = new BliteTelemetryWriter(_store, _meta);
 
         _pipeline = new IngestionPipeline(
             new IngestOptions
@@ -31,7 +39,7 @@ public sealed class EndToEndIngestTests : IDisposable
                 ChannelCapacity = 1_000,
                 BatchSize = 50,
                 FlushIntervalMs = 30,
-                SpoolDirectory = _environment.Paths.SpoolDirectory,
+                SpoolDirectory = _paths.SpoolDirectory,
             },
             _writer);
     }
@@ -89,11 +97,23 @@ public sealed class EndToEndIngestTests : IDisposable
         Assert.True(await _pipeline.FlushAsync(TimeSpan.FromSeconds(15)));
         await _pipeline.StopAsync();
 
-        var day = new DateOnly(2026, 12, 13);
+        using var lease = await _store.TryOpenForReadAsync(Day);
+        Assert.NotNull(lease);
 
-        Assert.Equal(1, CountRows(day, "logs_1000"));
-        Assert.Equal(1, CountRows(day, "spans_1000"));
-        Assert.Equal(1, CountRows(day, "traces"));
+        // 2026-12-13 10:00 落在 1000 分区（10:00~10:15）
+        var bucketStart = new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
+        var bucketEnd = bucketStart.AddMinutes(15);
+        var startUs = ToMicros(bucketStart);
+        var endUs = ToMicros(bucketEnd);
+
+        var logDocs = await lease.Db.Logs.AsQueryable().ToListAsync();
+        Assert.Equal(1, logDocs.Count(l => l.TsUs >= startUs && l.TsUs < endUs));
+
+        var spanDocs = await lease.Db.Spans.AsQueryable().ToListAsync();
+        Assert.Equal(1, spanDocs.Count(s => s.StartUs >= startUs && s.StartUs < endUs));
+
+        var traceDocs = await lease.Db.Traces.AsQueryable().ToListAsync();
+        Assert.Single(traceDocs);
 
         Assert.Equal(1, _pipeline.Metrics.LogsWritten);
         Assert.Equal(1, _pipeline.Metrics.SpansWritten);
@@ -106,6 +126,8 @@ public sealed class EndToEndIngestTests : IDisposable
     public async Task MultipleBatches_AccumulateTraceSummary()
     {
         _pipeline.Start();
+
+        string? traceId = null;
 
         // 两个批次分别写根与子 Span：汇总应累加，根信息来自第一批
         for (var batch = 0; batch < 2; batch++)
@@ -134,34 +156,33 @@ public sealed class EndToEndIngestTests : IDisposable
             var parsed = OtlpTracesParser.ParseProtobuf(payload);
             Assert.True(parsed.IsFullSuccess);
 
+            traceId = parsed.Items[0].TraceId;
             _pipeline.TryEnqueueSpan(parsed.Items[0]);
             Assert.True(await _pipeline.FlushAsync(TimeSpan.FromSeconds(15)));
         }
 
         await _pipeline.StopAsync();
 
-        var day = new DateOnly(2026, 12, 13);
-        using var connection = AcquireRead(day);
+        Assert.NotNull(traceId);
 
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT span_count, error_count, has_error, root_span_id FROM traces";
+        using var lease = await _store.TryOpenForReadAsync(Day);
+        Assert.NotNull(lease);
 
-        using var reader = command.ExecuteReader();
-        Assert.True(reader.Read());
+        var summary = await lease.Db.Traces.FindByIdAsync(traceId!);
+        Assert.NotNull(summary);
 
-        Assert.Equal(2, reader.GetInt64(0));
-        Assert.Equal(1, reader.GetInt64(1));
-        Assert.True(reader.GetBoolean(2));
-        Assert.Equal(string.Concat(Enumerable.Repeat("01", 8)), reader.GetString(3));
-
-        Release(connection);
+        Assert.Equal(2, summary!.SpanCount);
+        Assert.Equal(1, summary.ErrorCount);
+        Assert.True(summary.HasError);
+        Assert.Equal(string.Concat(Enumerable.Repeat("01", 8)), summary.RootSpanId);
     }
 
     public void Dispose()
     {
         _pipeline.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _writer.Dispose();
-        _environment.Dispose();
+        _store.Dispose();
+        _meta.Dispose();
 
         try
         {
@@ -176,27 +197,6 @@ public sealed class EndToEndIngestTests : IDisposable
         }
     }
 
-    private long CountRows(DateOnly day, string table)
-    {
-        using var connection = AcquireRead(day);
-        using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT count(*) FROM {table}";
-        var value = Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
-        Release(connection);
-        return value;
-    }
-
-    private DuckDB.NET.Data.DuckDBConnection AcquireRead(DateOnly day)
-    {
-        var handle = _environment.DayFiles.TryOpenForReadAsync(day).GetAwaiter().GetResult();
-        Assert.NotNull(handle);
-        return handle.Acquire();
-    }
-
-    private void Release(DuckDB.NET.Data.DuckDBConnection connection)
-    {
-        var day = new DateOnly(2026, 12, 13);
-        var handle = _environment.DayFiles.TryOpenForReadAsync(day).GetAwaiter().GetResult();
-        handle?.Release(connection);
-    }
+    private static long ToMicros(DateTime value) =>
+        (value - DateTime.UnixEpoch).Ticks / 10;
 }

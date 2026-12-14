@@ -3,39 +3,40 @@ using TraceDuck.Core.Storage;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Core.Time;
 using TraceDuck.Query;
-using TraceDuck.Query.Sqlite;
+using TraceDuck.Query.Blite;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Sqlite;
+using TraceDuck.Storage.Blite;
+using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
 /// <summary>
-/// SQLite 版日志检索。设计文档 §8.3、§9.3。
+/// BLite 版日志检索。设计文档 §8.3、§9.3。
 /// <para>
 /// 断言的都是"用户能看到的语义"：排序、分页、关键词、属性过滤、总数、直方图、facets、详情。
 /// </para>
 /// </summary>
-public sealed class SqliteLogQueryTests : IDisposable
+public sealed class BliteLogQueryTests : IDisposable
 {
     private static readonly DateOnly Day = new(2026, 12, 13);
 
     private readonly string _root;
     private readonly StoragePaths _paths;
     private readonly SqliteMetaStore _meta;
-    private readonly SqliteDayStore _store;
-    private readonly SqliteTelemetryWriter _writer;
-    private readonly SqliteLogQueryStore _service;
+    private readonly BliteDayStore _store;
+    private readonly BliteTelemetryWriter _writer;
+    private readonly BliteLogQueryStore _service;
 
-    public SqliteLogQueryTests()
+    public BliteLogQueryTests()
     {
-        _root = Path.Combine(Path.GetTempPath(), "traceduck-sqlite-query", Guid.NewGuid().ToString("N"));
+        _root = Path.Combine(Path.GetTempPath(), "traceduck-blite-query", Guid.NewGuid().ToString("N"));
         _paths = new StoragePaths(_root);
         _paths.EnsureCreated();
 
         _meta = new SqliteMetaStore(Path.Combine(_paths.MetaDirectory, "system.sqlite"));
-        _store = new SqliteDayStore(_paths, _meta);
-        _writer = new SqliteTelemetryWriter(_store, _meta);
-        _service = new SqliteLogQueryStore(_store, new QueryLimits());
+        _store = new BliteDayStore(_paths, _meta);
+        _writer = new BliteTelemetryWriter(_store, _meta);
+        _service = new BliteLogQueryStore(_store, new QueryLimits());
     }
 
     [Fact]

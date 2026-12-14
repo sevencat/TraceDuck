@@ -2,19 +2,20 @@ using TraceDuck.Core.Query;
 using TraceDuck.Core.Storage;
 using TraceDuck.Core.Telemetry;
 using TraceDuck.Core.Time;
-using TraceDuck.Query.Sqlite;
+using TraceDuck.Query.Blite;
 using TraceDuck.Storage;
-using TraceDuck.Storage.Sqlite;
+using TraceDuck.Storage.Blite;
+using TraceDuck.Storage.Meta;
 
 namespace TraceDuck.UnitTests;
 
 /// <summary>
-/// SQLite 版链路与元数据查询。设计文档 §8.4 ~ §8.6、§9.7。
+/// BLite 版链路与元数据查询。设计文档 §8.4 ~ §8.6、§9.7。
 /// <para>
 /// 与对拍测试互补：这里验证翻页、缓存、缺失日期、Tag 候选上限等"SQLite 实现自身"的行为。
 /// </para>
 /// </summary>
-public sealed class SqliteTraceQueryTests : IDisposable
+public sealed class BliteTraceQueryTests : IDisposable
 {
     private static readonly TimeRange Range = TimeRange.Create(
         new DateTime(2026, 12, 13, 9, 0, 0, DateTimeKind.Utc),
@@ -23,24 +24,24 @@ public sealed class SqliteTraceQueryTests : IDisposable
 
     private readonly string _root;
     private readonly SqliteMetaStore _meta;
-    private readonly SqliteDayStore _store;
-    private readonly SqliteTelemetryWriter _writer;
-    private readonly SqliteTraceQueryStore _traces;
-    private readonly SqliteMetadataQueryStore _metadata;
+    private readonly BliteDayStore _store;
+    private readonly BliteTelemetryWriter _writer;
+    private readonly BliteTraceQueryStore _traces;
+    private readonly BliteMetadataQueryStore _metadata;
 
-    public SqliteTraceQueryTests()
+    public BliteTraceQueryTests()
     {
-        _root = Path.Combine(Path.GetTempPath(), "traceduck-sqlite-trace", Guid.NewGuid().ToString("N"));
+        _root = Path.Combine(Path.GetTempPath(), "traceduck-blite-trace", Guid.NewGuid().ToString("N"));
         var paths = new StoragePaths(_root);
         paths.EnsureCreated();
 
         _meta = new SqliteMetaStore(Path.Combine(paths.MetaDirectory, "system.sqlite"));
-        _store = new SqliteDayStore(paths, _meta);
-        _writer = new SqliteTelemetryWriter(_store, _meta);
+        _store = new BliteDayStore(paths, _meta);
+        _writer = new BliteTelemetryWriter(_store, _meta);
 
         var limits = new QueryLimits();
-        _traces = new SqliteTraceQueryStore(_store, limits);
-        _metadata = new SqliteMetadataQueryStore(_store);
+        _traces = new BliteTraceQueryStore(_store, limits);
+        _metadata = new BliteMetadataQueryStore(_store);
     }
 
     [Fact]

@@ -270,7 +270,7 @@ public sealed class OtlpProtobufTests
         Assert.Equal("ORD-8899", entry.Attributes!["order.id"]);
         Assert.Equal("ERROR", entry.Attributes["otel.severity_text"]);
         Assert.Equal("1.8.2", entry.Resource!["service.version"]);
-        Assert.Equal("logs_1000", entry.PartitionTable);
+        Assert.Equal(new DateOnly(2026, 12, 13), entry.Day);
     }
 
     [Fact]
@@ -379,7 +379,7 @@ public sealed class OtlpProtobufTests
         Assert.True(span.HasError);
         Assert.Equal("ORD-1", span.Attributes!["order.id"]);
         Assert.Contains("\"exception\"", span.Events!, StringComparison.Ordinal);
-        Assert.Equal("spans_1000", span.PartitionTable);
+        Assert.Equal(new DateOnly(2026, 12, 13), span.Day);
     }
 
     [Fact]

@@ -58,9 +58,6 @@ public sealed record SpanEntry
     /// <summary>该 Span 所属的 UTC 日（按开始时间）。</summary>
     public DateOnly Day => Partitions.DayOf(StartTime);
 
-    /// <summary>该 Span 所属的分区表名，如 <c>spans_1030</c>。</summary>
-    public string PartitionTable => Partitions.SpanTable(StartTime);
-
     /// <summary>是否为根 Span。</summary>
     public bool IsRoot => ParentSpanId is null;
 

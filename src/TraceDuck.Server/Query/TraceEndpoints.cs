@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Routing;
 using TraceDuck.Core.Query;
 using TraceDuck.Core.Time;
 using TraceDuck.Query;
-using TraceDuck.Query.Sql;
 using TraceDuck.Server.Auth;
 
 namespace TraceDuck.Server.Query;
@@ -43,7 +42,7 @@ public static class TraceEndpoints
             if (request.Tag is not null)
             {
                 if (string.IsNullOrWhiteSpace(request.Tag.Key)
-                    || !LogSqlBuilder.AttributeKeyPattern().IsMatch(request.Tag.Key))
+                    || !AttributeKeys.IsValid(request.Tag.Key))
                 {
                     return BadRequest("invalid-tag-key", $"Tag 键不合法：{request.Tag.Key}");
                 }
